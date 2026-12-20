@@ -1,0 +1,50 @@
+[package]
+name = "voicedrop"
+version = "0.1.0"
+description = "Cross-platform Tauri v2 speech-to-text dictation utility with instant hotkey model switching"
+authors = ["VoiceDrop Contributors"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "voicedrop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+sha2 = "0.10"
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+async-trait = "0.1"
+anyhow = "1"
+cpal = "0.15"
+hound = "3.5"
+realfft = "3.5"
+sha2 = "0.10"
+arboard = "3.4"
+enigo = "0.3"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# ONNX Runtime runs the on-device models. The prebuilt static library only links with the newest
+# MSVC toolset, so Windows loads Microsoft's onnxruntime.dll instead (see build.rs).
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-20", "download-binaries", "tls-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "api-20", "load-dynamic"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
