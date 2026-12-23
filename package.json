@@ -12,7 +12,9 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "icons": "tauri icon app-icon.svg"
+    "icons": "tauri icon app-icon.svg",
+    "notices": "bun scripts/notices.ts",
+    "release": "bun scripts/release.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

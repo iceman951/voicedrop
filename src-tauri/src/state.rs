@@ -3,9 +3,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use chrono::Utc;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::audio::{ActiveRecording, LiveAudio};
@@ -517,6 +517,12 @@ impl AppState {
     }
 }
 
+fn timestamp_now() -> String {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
 fn last_chars(text: &str, count: usize) -> &str {
     let start = text.char_indices().rev().nth(count.saturating_sub(1));
     &text[start.map_or(0, |(i, _)| i)..]
@@ -625,7 +631,7 @@ async fn run_transcription_pipeline(
                 &app,
                 HistoryEntry {
                     id: Uuid::new_v4().to_string(),
-                    timestamp: Utc::now().to_rfc3339(),
+                    timestamp: timestamp_now(),
                     model_name: profile.name.clone(),
                     text: transcript,
                     duration_ms: recorded.duration_ms,
@@ -642,7 +648,7 @@ async fn run_transcription_pipeline(
                 &app,
                 HistoryEntry {
                     id: Uuid::new_v4().to_string(),
-                    timestamp: Utc::now().to_rfc3339(),
+                    timestamp: timestamp_now(),
                     model_name: profile.name.clone(),
                     text: transcript,
                     duration_ms: recorded.duration_ms,

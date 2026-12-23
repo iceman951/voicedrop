@@ -15,8 +15,8 @@ fn main() {
     tauri_build::build();
 }
 
-/// Puts Microsoft's `onnxruntime.dll` into `src-tauri/runtime/`. `tauri.windows.conf.json` ships it next
-/// to the executable. It comes from the official `onnxruntime` package on PyPI, pinned by SHA-256.
+/// Puts Microsoft's `onnxruntime.dll` and its license files into `src-tauri/runtime/`.
+/// `tauri.windows.conf.json` ships them next to the executable. They come from the official `onnxruntime` package on PyPI, pinned by SHA-256.
 fn ensure_onnxruntime_dll() {
     const VERSION: &str = "1.32.0";
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
@@ -33,11 +33,20 @@ fn ensure_onnxruntime_dll() {
     };
 
     let runtime_dir = Path::new("runtime");
-    let dll = runtime_dir.join("onnxruntime.dll");
+    // Path in the package, name in the folder.
+    let files = [
+        ("onnxruntime/capi/onnxruntime.dll", "onnxruntime.dll"),
+        ("onnxruntime/LICENSE", "onnxruntime-LICENSE.txt"),
+        ("onnxruntime/ThirdPartyNotices.txt", "onnxruntime-ThirdPartyNotices.txt"),
+    ];
     let stamp = runtime_dir.join("version.txt");
-    println!("cargo:rerun-if-changed={}", dll.display());
+    for (_, name) in files {
+        println!("cargo:rerun-if-changed={}", runtime_dir.join(name).display());
+    }
     let wanted = format!("{VERSION} {arch}");
-    if dll.exists() && fs::read_to_string(&stamp).is_ok_and(|s| s == wanted) {
+    if files.iter().all(|(_, name)| runtime_dir.join(name).exists())
+        && fs::read_to_string(&stamp).is_ok_and(|s| s == wanted)
+    {
         return;
     }
 
@@ -52,15 +61,17 @@ fn ensure_onnxruntime_dll() {
     let digest = format!("{:x}", Sha256::digest(fs::read(&wheel).expect("read ONNX Runtime")));
     assert_eq!(digest, sha256, "ONNX Runtime download failed its checksum");
 
-    let packed_dll = "onnxruntime/capi/onnxruntime.dll";
     run(Command::new(system32.join("tar.exe"))
         .arg("-xf")
         .arg(&wheel)
         .arg("-C")
         .arg(&out_dir)
-        .arg(packed_dll));
+        .args(files.map(|(packed, _)| packed)));
     fs::create_dir_all(runtime_dir).expect("create src-tauri/runtime");
-    fs::copy(out_dir.join(packed_dll), &dll).expect("copy onnxruntime.dll");
+    for (packed, name) in files {
+        fs::copy(out_dir.join(packed), runtime_dir.join(name))
+            .unwrap_or_else(|e| panic!("Could not copy {name}: {e}"));
+    }
     fs::write(&stamp, wanted).expect("write version.txt");
     let _ = fs::remove_file(&wheel);
 }

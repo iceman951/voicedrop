@@ -9,7 +9,7 @@ pub mod state;
 pub mod transcriber;
 pub mod tray;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
@@ -19,6 +19,11 @@ pub fn run() {
     init_logging();
 
     let app = tauri::Builder::default()
+        // Must be the first plugin. Two copies would fight over the hotkeys, so starting VoiceDrop
+        // again only opens the settings of the one that is running.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::open_settings_window(app);
+        }))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(hotkeys::handle_shortcut_event)
@@ -89,6 +94,7 @@ pub fn run() {
 
     // Must happen before `run`: Tauri creates the configured windows before calling the `setup`
     // hook, so their pages can already invoke commands that need this state.
+    let first_run = config::config_file_path(app.handle()).is_ok_and(|path| !path.exists());
     let loaded_cfg = match config::load_config(app.handle()) {
         Ok(cfg) => cfg,
         Err(err) => {
@@ -98,7 +104,12 @@ pub fn run() {
     };
     app.manage(AppState::new(loaded_cfg));
 
-    app.run(|_, _| {});
+    app.run(move |app, event| {
+        // The default model has to be downloaded first, so a new user needs to see where.
+        if first_run && matches!(event, RunEvent::Ready) {
+            tray::open_settings_window(app);
+        }
+    });
 }
 
 fn init_logging() {

@@ -2,7 +2,9 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "resources": {
-      "runtime/onnxruntime.dll": "onnxruntime.dll"
+      "runtime/onnxruntime.dll": "onnxruntime.dll",
+      "runtime/onnxruntime-LICENSE.txt": "onnxruntime-LICENSE.txt",
+      "runtime/onnxruntime-ThirdPartyNotices.txt": "onnxruntime-ThirdPartyNotices.txt"
     }
   }
 }

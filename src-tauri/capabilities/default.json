@@ -4,7 +4,6 @@
   "description": "Default capability permissions for VoiceDrop Settings and Floating Pill HUD windows.",
   "windows": ["settings", "pill"],
   "permissions": [
-    "core:default",
-    "global-shortcut:default"
+    "core:event:default"
   ]
 }

@@ -6,6 +6,25 @@ Dictate in **Thai, English, or mixed speech** into any desktop application (IDE,
 
 ---
 
+## Download
+
+Get the Windows installer (64-bit, Windows 10 or later) from the [latest release](https://github.com/iceman951/voicedrop/releases/latest).
+
+1. Run `VoiceDrop_<version>_x64-setup.exe`. The installer is not code-signed, so Windows SmartScreen may warn about an unknown publisher. You can compare the file with `SHA256SUMS.txt` from the release: `Get-FileHash <file>` in PowerShell.
+2. VoiceDrop opens its settings the first time. Press **Download** to get the default model (57 MB).
+3. Click into any text field, press `Ctrl+Shift+Space`, speak, and press it again.
+
+If a model does not load, install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe). There are no macOS or Linux installers yet.
+
+## Privacy
+
+- **On-device models** never send your voice anywhere. VoiceDrop only goes online to download them from Hugging Face.
+- **Cloud models** (Groq, OpenAI, or a server address you enter) receive each recording. This only happens after you select one and give it an API key or address.
+- API keys are saved **unencrypted** in `config.json`, in your own user profile. The dictation history is kept in memory and is gone when you quit.
+- Text is pasted through the clipboard. If Windows clipboard history (`Win+V`) is on, dictated text shows up there.
+
+---
+
 ## Features
 
 - **Tray-First, Low-RAM Design:** Starts silently in the System Tray; closing the Settings window hides it back to the tray instead of quitting (and uses `ActivationPolicy::Accessory` on macOS).
@@ -29,6 +48,7 @@ voicedrop/
 ├── app-icon.svg                      # Vector app icon source (use with `bun run icons`)
 ├── index.html                        # Settings window entry
 ├── pill.html                         # Floating Pill HUD entry
+├── scripts/                          # Third-party notices and release build
 ├── src/
 │   ├── api.ts                        # Typed Tauri v2 invoke/listen bindings
 │   ├── types.ts                      # Shared TypeScript interfaces
@@ -103,6 +123,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 # Build production desktop installers
 bun run tauri:build
+
+# Build the Windows installers for a release, with checksums, into src-tauri/target/publish
+bun run release
 ```
 
 ---
