@@ -62,21 +62,10 @@ impl MelBank {
 
 pub struct LogMel {
     bank: MelBank,
-    /// Offline models get every band normalised over the whole clip, and reflections at its ends.
-    /// Streaming models cannot look at the whole clip: they get raw values, and silence at the ends.
-    offline: bool,
 }
 
 impl LogMel {
-    pub fn offline(n_mels: usize) -> Self {
-        Self::new(n_mels, true)
-    }
-
-    pub fn streaming(n_mels: usize) -> Self {
-        Self::new(n_mels, false)
-    }
-
-    fn new(n_mels: usize, offline: bool) -> Self {
+    pub fn new(n_mels: usize) -> Self {
         // The 400-sample window is centred inside the 512-sample FFT frame.
         let offset = (N_FFT - WINDOW) / 2;
         let mut window = vec![0.0; N_FFT];
@@ -86,7 +75,6 @@ impl LogMel {
         }
         Self {
             bank: MelBank::new(window, n_mels),
-            offline,
         }
     }
 
@@ -100,15 +88,9 @@ impl LogMel {
             .chain(samples.windows(2).map(|w| w[1] - PREEMPHASIS * w[0]))
             .collect();
         let n = emphasised.len();
-        // Padding on both sides centres the frames.
+        // Silence on both sides centres the frames.
         let mut padded = vec![0.0; n + 2 * pad];
         padded[pad..pad + n].copy_from_slice(&emphasised);
-        if self.offline {
-            for i in 0..pad {
-                padded[i] = emphasised[pad - i];
-                padded[pad + n + i] = emphasised[n - 2 - i];
-            }
-        }
 
         let frames = n / HOP + 1;
         let n_mels = self.bank.n_mels;
@@ -119,21 +101,8 @@ impl LogMel {
                 mel[m * frames + t] = (energy + LOG_GUARD).ln();
             }
         }
-        if self.offline {
-            mel.chunks_exact_mut(frames).for_each(normalise);
-        }
         (mel, frames)
     }
-}
-
-/// Shifts and scales a band to zero mean and unit variance.
-fn normalise(band: &mut [f32]) {
-    let frames = band.len();
-    let mean = band.iter().sum::<f32>() / frames as f32;
-    let variance =
-        band.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / (frames.max(2) - 1) as f32;
-    let std = variance.sqrt() + 1e-5;
-    band.iter_mut().for_each(|v| *v = (*v - mean) / std);
 }
 
 /// Slaney-style mel filterbank (the librosa default): linear below 1 kHz, logarithmic above, area-normalised.
@@ -182,20 +151,9 @@ mod tests {
     }
 
     #[test]
-    fn offline_features_have_expected_shape_and_are_normalised() {
-        let (mel, frames) = LogMel::offline(80).compute(&tones());
-        assert_eq!(frames, 101);
-        assert_eq!(mel.len(), 80 * frames);
-        for band in mel.chunks_exact(frames) {
-            let mean = band.iter().sum::<f32>() / frames as f32;
-            assert!(mean.abs() < 1e-3, "band mean {mean}");
-        }
-    }
-
-    #[test]
-    fn streaming_features_do_not_depend_on_later_sound() {
+    fn features_do_not_depend_on_later_sound() {
         let samples = tones();
-        let features = LogMel::streaming(128);
+        let features = LogMel::new(128);
         let (whole, whole_frames) = features.compute(&samples);
         let (start, start_frames) = features.compute(&samples[..8000]);
         assert_eq!(whole.len(), 128 * whole_frames);

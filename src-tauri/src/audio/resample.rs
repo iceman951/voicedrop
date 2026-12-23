@@ -36,23 +36,42 @@ pub fn resample_to_16k(mono: &[f32], src_rate: u32) -> Vec<f32> {
         return mono.to_vec();
     }
 
-    let ratio = (TARGET_SAMPLE_RATE as f64) / (src_rate as f64);
-    let out_len = ((mono.len() as f64) * ratio).round().max(1.0) as usize;
-    let mut out = Vec::with_capacity(out_len);
+    let filter = SincFilter::new(src_rate);
+    let out_len = ((mono.len() as f64) * filter.ratio).round().max(1.0) as usize;
+    (0..out_len).map(|i| filter.output(mono, 0, i)).collect()
+}
 
-    // Anti-aliasing low-pass cutoff normalized to input Nyquist.
-    let cutoff = ratio.min(1.0);
-    // Half-width of the windowed sinc kernel in source samples.
-    // Scale tap radius when downsampling so the low-pass filter stays sharp.
-    let half_taps = ((12.0 / cutoff).ceil() as isize).clamp(12, 48);
-    let half_taps_f = half_taps as f64;
-    let src_len = mono.len() as isize;
+struct SincFilter {
+    ratio: f64,
+    /// Anti-aliasing low-pass cutoff normalized to input Nyquist.
+    cutoff: f64,
+    /// Half-width of the windowed sinc kernel in source samples.
+    half_taps: isize,
+}
 
-    for i in 0..out_len {
-        let src_pos = (i as f64) / ratio;
-        let center = src_pos.floor() as isize;
-        let start = (center - half_taps).max(0);
-        let end = (center + half_taps).min(src_len - 1);
+impl SincFilter {
+    fn new(src_rate: u32) -> Self {
+        let ratio = (TARGET_SAMPLE_RATE as f64) / (src_rate as f64);
+        let cutoff = ratio.min(1.0);
+        // Scale tap radius when downsampling so the low-pass filter stays sharp.
+        let half_taps = ((12.0 / cutoff).ceil() as isize).clamp(12, 48);
+        Self { ratio, cutoff, half_taps }
+    }
+
+    /// First and last source sample that output sample `i` depends on. Either can lie outside
+    /// the recording.
+    fn reach(&self, i: usize) -> (isize, isize) {
+        let center = ((i as f64) / self.ratio).floor() as isize;
+        (center - self.half_taps, center + self.half_taps)
+    }
+
+    /// Output sample `i`. `mono` holds the source samples from number `first` on.
+    fn output(&self, mono: &[f32], first: usize, i: usize) -> f32 {
+        let src_pos = (i as f64) / self.ratio;
+        let half_taps_f = self.half_taps as f64;
+        let (start, end) = self.reach(i);
+        let start = start.max(first as isize);
+        let end = end.min((first + mono.len()) as isize - 1);
 
         let mut acc = 0.0_f64;
         let mut weight_sum = 0.0_f64;
@@ -69,11 +88,11 @@ pub fn resample_to_16k(mono: &[f32], src_rate: u32) -> Vec<f32> {
             let window = 0.42 - 0.5 * w_phase.cos() + 0.08 * (2.0 * w_phase).cos();
 
             // Scaled sinc(cutoff * delta)
-            let x = PI * cutoff * delta;
+            let x = PI * self.cutoff * delta;
             let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
 
             let weight = sinc * window;
-            acc += (mono[j as usize] as f64) * weight;
+            acc += (mono[j as usize - first] as f64) * weight;
             weight_sum += weight;
         }
 
@@ -82,10 +101,57 @@ pub fn resample_to_16k(mono: &[f32], src_rate: u32) -> Vec<f32> {
         } else {
             0.0
         };
-        out.push(sample.clamp(-1.0, 1.0));
+        sample.clamp(-1.0, 1.0)
+    }
+}
+
+/// `resample_to_16k` for sound that comes in piece by piece. Gives the same samples, but holds
+/// back those that depend on sound still to come.
+pub struct LiveResampler {
+    src_rate: u32,
+    filter: SincFilter,
+    /// Source samples from number `first` on.
+    source: Vec<f32>,
+    first: usize,
+    /// Number of the next output sample.
+    next: usize,
+}
+
+impl LiveResampler {
+    pub fn new(src_rate: u32) -> Self {
+        Self {
+            src_rate,
+            filter: SincFilter::new(src_rate),
+            source: Vec::new(),
+            first: 0,
+            next: 0,
+        }
     }
 
-    out
+    pub fn push(&mut self, mono: &[f32]) -> Vec<f32> {
+        if self.src_rate == TARGET_SAMPLE_RATE {
+            return mono.to_vec();
+        }
+        self.source.extend_from_slice(mono);
+        let heard = (self.first + self.source.len()) as isize;
+        let mut out = Vec::new();
+        while self.filter.reach(self.next).1 < heard {
+            out.push(self.filter.output(&self.source, self.first, self.next));
+            self.next += 1;
+        }
+        let needed_from = self.filter.reach(self.next).0.max(0) as usize;
+        let done = needed_from
+            .saturating_sub(self.first)
+            .min(self.source.len());
+        self.source.drain(..done);
+        self.first += done;
+        out
+    }
+}
+
+/// Converts a sample to 16-bit PCM.
+pub fn to_pcm16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * (i16::MAX as f32)).round() as i16
 }
 
 /// Encodes 16 kHz mono `f32` samples into an in-memory 16-bit PCM WAV buffer.
@@ -102,10 +168,8 @@ pub fn encode_wav_16k_mono_pcm16(samples_16k: &[f32]) -> Result<Vec<u8>> {
         let mut writer =
             WavWriter::new(&mut cursor, spec).context("Failed to initialize WAV writer")?;
         for &sample in samples_16k {
-            let clamped = sample.clamp(-1.0, 1.0);
-            let pcm = (clamped * (i16::MAX as f32)).round() as i16;
             writer
-                .write_sample(pcm)
+                .write_sample(to_pcm16(sample))
                 .context("Failed to write PCM sample")?;
         }
         writer.finalize().context("Failed to finalize WAV header")?;

@@ -71,7 +71,7 @@ impl Pruksa {
             path.display()
         );
         Ok(Self {
-            features: LogMel::streaming(Self::N_MELS),
+            features: LogMel::new(Self::N_MELS),
             encoder: open_session(&dir.join("encoder_int8.onnx"), threads)?,
             // A tiny graph called once per token: extra threads only add overhead.
             decoder: open_session(&dir.join("decoder_joint_int8.onnx"), 1)?,

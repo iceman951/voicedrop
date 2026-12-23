@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod captions;
 pub mod commands;
 pub mod config;
 pub mod hotkeys;

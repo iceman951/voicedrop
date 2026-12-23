@@ -4,7 +4,6 @@
 pub mod catalog;
 pub mod download;
 mod features;
-mod openthai;
 mod paxa;
 mod rnnt;
 mod tokenizer;
@@ -30,6 +29,17 @@ trait LocalEngine: Send {
     /// Longest piece of audio the model handles well in one pass.
     fn max_chunk_seconds(&self) -> f32;
     fn transcribe(&mut self, samples: &[f32], language: Option<&str>) -> Result<String>;
+
+    /// Reads `more` of a recording that is still going on, and returns the text so far. The `last`
+    /// piece may be empty. Only for models that `EngineKind::reads_live`.
+    fn read_live(
+        &mut self,
+        _reading: &mut paxa::LiveReading,
+        _more: &[f32],
+        _last: bool,
+    ) -> Result<String> {
+        Err(anyhow!("This model only reads finished recordings"))
+    }
 }
 
 type Loaded = Option<(&'static str, Box<dyn LocalEngine>)>;
@@ -71,6 +81,15 @@ impl LocalTranscriber {
         self.with_engine(|_| Ok(()))
     }
 
+    /// Starts transcribing a recording that is still going on, if the model can do that.
+    pub fn live(&self) -> Option<LiveTranscription> {
+        self.model.engine.reads_live().then(|| LiveTranscription {
+            transcriber: self.clone(),
+            reading: paxa::LiveReading::default(),
+            heard: 0,
+        })
+    }
+
     fn with_engine<T>(&self, run: impl FnOnce(&mut dyn LocalEngine) -> Result<T>) -> Result<T> {
         let mut loaded = lock_loaded();
         if loaded.as_ref().map(|(id, _)| *id) != Some(self.model.id) {
@@ -107,6 +126,42 @@ impl LocalTranscriber {
     }
 }
 
+/// The transcription of a recording that is still going on.
+pub struct LiveTranscription {
+    transcriber: LocalTranscriber,
+    reading: paxa::LiveReading,
+    /// Samples passed to the model so far.
+    heard: usize,
+}
+
+impl LiveTranscription {
+    /// Listens to the next 16 kHz samples and returns the text so far, of which the end can still
+    /// change. Loads the model first if needed. Blocking.
+    pub fn hear(&mut self, more: &[f32]) -> Result<String> {
+        self.read(more, false)
+    }
+
+    /// Returns the final text. `wav_bytes` is the whole recording, including the part that was
+    /// heard already. Blocking.
+    pub fn finish(mut self, wav_bytes: &[u8]) -> Result<String> {
+        let samples = decode_wav(wav_bytes)?;
+        if samples.len() < MIN_SAMPLES {
+            return Ok(String::new());
+        }
+        let rest = samples
+            .get(self.heard..)
+            .context("The recording is shorter than what was heard of it")?;
+        self.read(rest, true)
+    }
+
+    fn read(&mut self, more: &[f32], last: bool) -> Result<String> {
+        self.heard += more.len();
+        let reading = &mut self.reading;
+        self.transcriber
+            .with_engine(|engine| engine.read_live(reading, more, last))
+    }
+}
+
 #[async_trait]
 impl Transcriber for LocalTranscriber {
     async fn transcribe(&self, wav_bytes: Vec<u8>, language: Option<&str>) -> Result<String> {
@@ -135,7 +190,6 @@ fn load_engine(model: &LocalModel, dir: &Path) -> Result<Box<dyn LocalEngine>> {
         EngineKind::PoopeyAsr => Box::new(paxa::PoopeyAsr::load(dir, threads)?),
         EngineKind::Pruksa => Box::new(rnnt::Pruksa::load(dir, threads)?),
         EngineKind::Pathumma => Box::new(rnnt::Pathumma::load(dir, threads)?),
-        EngineKind::OpenThaiEdge => Box::new(openthai::OpenThaiEdge::load(dir, threads)?),
         EngineKind::VisaiOpenSpeech => Box::new(visai::VisaiOpenSpeech::load(dir, threads)?),
     })
 }
@@ -264,11 +318,48 @@ mod tests {
 
     #[test]
     fn reports_models_that_are_not_downloaded() {
-        let err = LocalTranscriber::new(catalog::OPENTHAI_EDGE, PathBuf::from("does-not-exist"))
+        let err = LocalTranscriber::new(catalog::PAXA_POOPEYASR, PathBuf::from("does-not-exist"))
             .err()
             .expect("must fail");
         assert!(err.to_string().contains("not downloaded"));
         assert!(LocalTranscriber::new("nope", PathBuf::new()).is_err());
+    }
+
+    /// Plays WAV files to PoopeyASR in pieces of 100 ms, as the microphone does. Same variables as
+    /// `real_models`.
+    #[test]
+    #[ignore = "needs a downloaded model and audio"]
+    fn live_text_ends_up_the_same() {
+        let root = PathBuf::from(std::env::var("VOICEDROP_MODELS").expect("VOICEDROP_MODELS"));
+        let wavs = std::env::var("VOICEDROP_WAVS").expect("VOICEDROP_WAVS");
+        let transcriber = LocalTranscriber::new(catalog::PAXA_POOPEYASR, root).expect("installed");
+        for file in std::fs::read_dir(wavs).expect("read wav dir") {
+            let path = file.expect("dir entry").path();
+            if path.extension().is_none_or(|e| e != "wav") {
+                continue;
+            }
+            let wav = std::fs::read(&path).expect("read");
+            let samples = decode_wav(&wav).expect("wav");
+            let whole = transcriber.transcribe_samples(&samples, None).expect("transcribe");
+
+            let mut live = transcriber.live().expect("reads live");
+            let (mut shown, mut slowest) = (String::new(), 0);
+            println!("# {}", path.display());
+            for (i, more) in samples.chunks(SAMPLE_RATE / 10).enumerate() {
+                let started = std::time::Instant::now();
+                let text = live.hear(more).expect("hear");
+                slowest = slowest.max(started.elapsed().as_millis());
+                if text != shown && i < 80 {
+                    println!("{:5.1} s  {text}", (i + 1) as f32 / 10.0);
+                }
+                shown = text;
+            }
+            let started = std::time::Instant::now();
+            let text = live.finish(&wav).expect("finish");
+            let finish = started.elapsed().as_millis();
+            println!("  final  {text}\n  slowest step {slowest} ms, finish {finish} ms");
+            assert_eq!(text, whole);
+        }
     }
 
     /// Runs the real models over a folder of WAV files and prints `model<TAB>file<TAB>text` lines:

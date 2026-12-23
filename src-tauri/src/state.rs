@@ -8,7 +8,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use crate::audio::ActiveRecording;
+use crate::audio::{ActiveRecording, LiveAudio};
+use crate::captions::LiveCaptions;
 use crate::config::{self, AppConfig, ModelProfile, ModelProvider};
 use crate::hotkeys::{self, HotkeyRegistry};
 use crate::os;
@@ -20,6 +21,8 @@ pub const EVENT_CONFIG_UPDATED: &str = "voicedrop://config-updated";
 pub const EVENT_HISTORY_UPDATED: &str = "voicedrop://history-updated";
 
 const MAX_HISTORY_ENTRIES: usize = 30;
+/// The HUD has room for less than this; it shows the end of longer texts.
+const MAX_LIVE_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +42,8 @@ pub struct HudPayload {
     pub message: Option<String>,
     pub audio_level: f32,
     pub elapsed_ms: u64,
+    /// The end of what was understood so far, if the model transcribes while recording.
+    pub live_text: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,6 +60,8 @@ struct RuntimeState {
     status: HudStatus,
     message: Option<String>,
     recording: Option<ActiveRecording>,
+    captions: Option<LiveCaptions>,
+    live_text: String,
     hud_hide_generation: u64,
     history: VecDeque<HistoryEntry>,
 }
@@ -65,6 +72,8 @@ impl Default for RuntimeState {
             status: HudStatus::Idle,
             message: None,
             recording: None,
+            captions: None,
+            live_text: String::new(),
             hud_hide_generation: 0,
             history: VecDeque::with_capacity(MAX_HISTORY_ENTRIES),
         }
@@ -119,6 +128,7 @@ impl AppState {
             message: rt.message.clone(),
             audio_level,
             elapsed_ms,
+            live_text: rt.live_text.clone(),
         }
     }
 
@@ -277,11 +287,14 @@ impl AppState {
 
         match ActiveRecording::start(preferred_device) {
             Ok(recording) => {
+                let live_audio = recording.live_audio();
                 {
                     let mut rt = self.runtime.lock().expect("runtime mutex poisoned");
                     rt.status = HudStatus::Recording;
                     rt.message = Some("Listening...".to_string());
                     rt.recording = Some(recording);
+                    rt.captions = None;
+                    rt.live_text.clear();
                     rt.hud_hide_generation = rt.hud_hide_generation.wrapping_add(1);
                 }
 
@@ -290,7 +303,7 @@ impl AppState {
                 self.emit_hud(app);
                 self.spawn_audio_level_emitter(app.clone());
                 if let Some(model_id) = local_model {
-                    preload_local_model(app, model_id);
+                    self.start_local_model(app, model_id, live_audio);
                 }
             }
             Err(err) => {
@@ -300,8 +313,50 @@ impl AppState {
         }
     }
 
+    /// Gets an on-device model going while the user is still speaking: it shows its text live if
+    /// it can, and is only loaded otherwise. Failures are only logged here: transcription runs
+    /// into the same problem and reports it on the HUD.
+    fn start_local_model(&self, app: &AppHandle, model_id: String, audio: LiveAudio) {
+        let transcriber = match local::catalog::models_root(app)
+            .and_then(|root| local::LocalTranscriber::new(&model_id, root))
+        {
+            Ok(transcriber) => transcriber,
+            Err(err) => {
+                tracing::warn!("Cannot preload on-device model: {err:#}");
+                return;
+            }
+        };
+        let Some(transcription) = transcriber.live() else {
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(err) = transcriber.preload() {
+                    tracing::warn!("Cannot preload on-device model: {err:#}");
+                }
+            });
+            return;
+        };
+
+        // The audio level emitter sends the text to the HUD.
+        let app = app.clone();
+        let show = move |text: &str| {
+            let state = app.state::<AppState>();
+            let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
+            if rt.status == HudStatus::Recording {
+                rt.live_text = last_chars(text, MAX_LIVE_CHARS).to_string();
+            }
+        };
+        match LiveCaptions::start(model_id, transcription, audio, show) {
+            Ok(captions) => {
+                let mut rt = self.runtime.lock().expect("runtime mutex poisoned");
+                if rt.status == HudStatus::Recording {
+                    rt.captions = Some(captions);
+                }
+            }
+            Err(err) => tracing::warn!("Cannot start live transcription: {err}"),
+        }
+    }
+
     pub fn stop_and_transcribe(&self, app: &AppHandle) {
-        let (recording, profile, cfg) = {
+        let (recording, captions, profile, cfg) = {
             let cfg = self.config.lock().expect("config mutex poisoned").clone();
             let mut rt = self.runtime.lock().expect("runtime mutex poisoned");
             if rt.status != HudStatus::Recording {
@@ -312,6 +367,7 @@ impl AppState {
                 rt.status = HudStatus::Idle;
                 return;
             };
+            let captions = rt.captions.take();
 
             let Some(active_profile) = cfg.active_model().cloned() else {
                 rec.cancel();
@@ -324,7 +380,7 @@ impl AppState {
             rt.message = Some("Transcribing...".to_string());
             rt.hud_hide_generation = rt.hud_hide_generation.wrapping_add(1);
 
-            (rec, active_profile, cfg)
+            (rec, captions, active_profile, cfg)
         };
 
         self.show_pill_persistent(app);
@@ -333,7 +389,7 @@ impl AppState {
 
         let app_handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            run_transcription_pipeline(app_handle, recording, profile, cfg).await;
+            run_transcription_pipeline(app_handle, recording, captions, profile, cfg).await;
         });
     }
 
@@ -355,6 +411,7 @@ impl AppState {
             let mut rt = self.runtime.lock().expect("runtime mutex poisoned");
             rt.status = HudStatus::Error;
             rt.message = Some(err_msg);
+            rt.live_text.clear();
         }
         tray::refresh_tray(app);
         self.emit_hud(app);
@@ -366,6 +423,7 @@ impl AppState {
             let mut rt = self.runtime.lock().expect("runtime mutex poisoned");
             rt.status = HudStatus::Idle;
             rt.message = brief_message;
+            rt.live_text.clear();
         }
         tray::refresh_tray(app);
         self.emit_hud(app);
@@ -459,27 +517,15 @@ impl AppState {
     }
 }
 
-/// Loads an on-device model while the user is still speaking. Failures are only logged here:
-/// transcription runs into the same problem and reports it on the HUD.
-fn preload_local_model(app: &AppHandle, model_id: String) {
-    let root = match local::catalog::models_root(app) {
-        Ok(root) => root,
-        Err(err) => {
-            tracing::warn!("Cannot preload on-device model: {err:#}");
-            return;
-        }
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = local::LocalTranscriber::new(&model_id, root).and_then(|t| t.preload());
-        if let Err(err) = result {
-            tracing::warn!("Cannot preload on-device model: {err:#}");
-        }
-    });
+fn last_chars(text: &str, count: usize) -> &str {
+    let start = text.char_indices().rev().nth(count.saturating_sub(1));
+    &text[start.map_or(0, |(i, _)| i)..]
 }
 
 async fn run_transcription_pipeline(
     app: AppHandle,
     recording: ActiveRecording,
+    captions: Option<LiveCaptions>,
     profile: ModelProfile,
     cfg: AppConfig,
 ) {
@@ -520,10 +566,30 @@ async fn run_transcription_pipeline(
     };
 
     let t0 = Instant::now();
-    let transcript = match adapter
-        .transcribe(recorded.wav_bytes, profile.language.as_deref())
-        .await
-    {
+    // Most of the work is done already if the model listened along, unless the user has switched
+    // to another model since.
+    let captions = captions.filter(|c| {
+        profile.provider == ModelProvider::LocalOnnx && c.model_id() == profile.model
+    });
+    let live_transcript = match captions {
+        Some(captions) => {
+            let wav_bytes = recorded.wav_bytes.clone();
+            tokio::task::spawn_blocking(move || captions.finish(&wav_bytes))
+                .await
+                .ok()
+                .flatten()
+        }
+        None => None,
+    };
+    let result = match live_transcript {
+        Some(text) => Ok(text),
+        None => {
+            adapter
+                .transcribe(recorded.wav_bytes, profile.language.as_deref())
+                .await
+        }
+    };
+    let transcript = match result {
         Ok(text) => text,
         Err(err) => {
             tracing::error!(model = %profile.name, "Transcription failed: {err:#}");
@@ -588,5 +654,18 @@ async fn run_transcription_pipeline(
         Err(err) => {
             state.show_error(&app, format!("Paste task error: {err}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_chars_keeps_the_end_of_long_text() {
+        assert_eq!(last_chars("สวัสดี", 3), "สดี");
+        assert_eq!(last_chars("สวัสดี", 6), "สวัสดี");
+        assert_eq!(last_chars("สวัสดี", 50), "สวัสดี");
+        assert_eq!(last_chars("", 5), "");
     }
 }

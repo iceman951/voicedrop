@@ -58,6 +58,8 @@ export interface HudPayload {
   message: string | null;
   audio_level: number;
   elapsed_ms: number;
+  /** The end of what was understood so far, if the model transcribes while recording. */
+  live_text: string;
 }
 
 export interface HistoryEntry {

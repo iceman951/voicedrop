@@ -5,7 +5,8 @@
 //!
 //! The stream advances in 640 ms chunks. Each chunk goes through the frame network twice: when it
 //! arrives, and again together with the chunk after it, which makes its states final. The
-//! syllables heard in a chunk are read once its states are final.
+//! syllables heard in a chunk are read as soon as it arrives, and once more when its states are
+//! final.
 
 use std::ops::Range;
 use std::path::Path;
@@ -75,22 +76,6 @@ impl PoopeyAsr {
             reader: open_session(&dir.join("syllable_reader.int8.onnx"), threads)?,
             chars: config.chars,
         })
-    }
-
-    /// Log10 mel rows of the recording and one row past it, `[rows, N_MELS]`.
-    fn mel_rows(&self, samples: &[f32]) -> Vec<f32> {
-        // Zeros up to a whole second, then half a frame of reflection on both sides.
-        let pad = N_FFT / 2;
-        let len = samples.len().div_ceil(SAMPLE_RATE) * SAMPLE_RATE;
-        let mut padded = vec![0.0; len + 2 * pad];
-        padded[pad..pad + samples.len()].copy_from_slice(samples);
-        for i in 0..pad {
-            padded[i] = padded[2 * pad - i];
-            padded[pad + len + i] = padded[pad + len - 2 - i];
-        }
-        let mut rows = self.mel.energies(&padded, samples.len() / HOP + 1);
-        rows.iter_mut().for_each(|e| *e = e.max(1e-10).log10());
-        rows
     }
 
     /// Mel rows to frames, before positions. `base` is the frame that `mel` starts at; `limit` is
@@ -188,19 +173,93 @@ impl LocalEngine for PoopeyAsr {
     }
 
     fn transcribe(&mut self, samples: &[f32], _language: Option<&str>) -> Result<String> {
-        let rows = samples.len() / HOP;
-        if rows < 2 {
+        self.read_live(&mut LiveReading::default(), samples, true)
+    }
+
+    fn read_live(&mut self, reading: &mut LiveReading, more: &[f32], last: bool) -> Result<String> {
+        let LiveReading {
+            sound,
+            chunks,
+            stream,
+        } = reading;
+        let rows = (sound.heard + more.len()) / HOP;
+        if last && rows < 2 {
             return Ok(String::new());
         }
-        let mel = self.mel_rows(samples);
-        let total = rows.div_ceil(2);
-        let chunks = total.div_ceil(CHUNK);
+        sound.push(&self.mel, more, last);
 
-        let mut stream = Stream::default();
-        for s in 0..chunks {
-            stream.read_chunk(self, &mel, s, (s + 1 == chunks).then_some(total))?;
+        let total = rows.div_ceil(2);
+        let ready = if last {
+            total.div_ceil(CHUNK) - 1
+        } else {
+            // A chunk also needs the frame after it.
+            (sound.mel.len() / N_MELS).saturating_sub(2) / (2 * CHUNK)
+        };
+        while *chunks < ready {
+            stream.read_chunk(self, &sound.mel, *chunks, None)?;
+            *chunks += 1;
         }
-        Ok(self.to_text(&stream.chars))
+        if last {
+            stream.read_chunk(self, &sound.mel, *chunks, Some(total))?;
+        }
+        Ok(self.to_text(&[&stream.chars[..], &stream.tentative].concat()))
+    }
+}
+
+/// How far the model is in a recording that may still be going on.
+#[derive(Default)]
+pub struct LiveReading {
+    sound: Sound,
+    /// Chunks read so far.
+    chunks: usize,
+    stream: Stream,
+}
+
+/// Turns sound into log10 mel rows as it comes in.
+#[derive(Default)]
+struct Sound {
+    /// Samples so far.
+    heard: usize,
+    /// Sound from the start of the next mel row on.
+    pending: Vec<f32>,
+    /// Whether `pending` has got the reflection that goes before the first sample.
+    reflected: bool,
+    /// Finished rows, `[rows, N_MELS]`.
+    mel: Vec<f32>,
+}
+
+impl Sound {
+    /// Adds the rows that `more` completes. The `last` sound completes the row past the end too.
+    fn push(&mut self, bank: &MelBank, more: &[f32], last: bool) {
+        // Rows are centred: half a frame of reflection goes on both sides of the recording.
+        let pad = N_FFT / 2;
+        self.heard += more.len();
+        self.pending.extend_from_slice(more);
+        if last {
+            // Zeros up to a whole second.
+            let silence = self.heard.next_multiple_of(SAMPLE_RATE) - self.heard;
+            self.pending.resize(self.pending.len() + silence, 0.0);
+        }
+        if !self.reflected && self.pending.len() > pad {
+            let reflection: Vec<f32> = self.pending[1..=pad].iter().rev().copied().collect();
+            self.pending.splice(0..0, reflection);
+            self.reflected = true;
+        }
+
+        let rows = if last {
+            let end = self.pending.len();
+            self.pending.extend_from_within(end - 1 - pad..end - 1);
+            self.pending[end..].reverse();
+            self.heard / HOP + 1 - self.mel.len() / N_MELS
+        } else if self.reflected && self.pending.len() >= N_FFT {
+            (self.pending.len() - N_FFT) / HOP + 1
+        } else {
+            0
+        };
+        let energies = bank.energies(&self.pending, rows);
+        self.mel
+            .extend(energies.iter().map(|e| e.max(1e-10).log10()));
+        self.pending.drain(..rows * HOP);
     }
 }
 
@@ -221,6 +280,8 @@ struct Stream {
     ends: Vec<bool>,
     /// Best character of every final character place.
     chars: Vec<usize>,
+    /// The same for syllables whose states can still change.
+    tentative: Vec<usize>,
 }
 
 impl Stream {
@@ -278,19 +339,21 @@ impl Stream {
         } else {
             (ended_before(end), ended_before(current))
         };
-        if readable > already_read {
+        self.tentative.clear();
+        if visible > already_read {
             let first = already_read.saturating_sub(SYLLABLES_BACK);
             let from = if first > 0 { ends[first - 1] + 1 } else { 0 };
             let to = if last { end } else { ends[visible - 1] + 1 };
             let heard = [&self.states[(from * DIM).min(self.states.len())..], fresh].concat();
             let local: Vec<usize> = ends[first..visible].iter().map(|e| e - from).collect();
             let read = model.read_syllables(&heard[..(to - from) * DIM], &local)?;
-            let new = already_read - first..readable - first;
-            self.chars.extend(
-                read.iter()
-                    .filter(|(k, _)| new.contains(k))
-                    .map(|(_, c)| *c),
-            );
+            for (syllable, char) in read {
+                if syllable + first >= readable {
+                    self.tentative.push(char);
+                } else if syllable + first >= already_read {
+                    self.chars.push(char);
+                }
+            }
         }
         Ok(())
     }
@@ -382,6 +445,27 @@ mod tests {
             [1, 11, 12, 24, 36, 100].map(place_count),
             [6, 6, 8, 10, 12, 12]
         );
+    }
+
+    #[test]
+    fn sound_in_pieces_gives_the_same_mel_rows() {
+        let window = vec![1.0; N_FFT];
+        let bank = MelBank::new(window, N_MELS);
+        for len in [350, 401, 16_000, 40_123] {
+            let samples: Vec<f32> = (0..len).map(|i| (i as f32 * 0.07).sin()).collect();
+            let mut whole = Sound::default();
+            whole.push(&bank, &samples, true);
+            assert_eq!(whole.mel.len(), (len / HOP + 1) * N_MELS);
+
+            for piece in [90, 1_600, 7_001] {
+                let mut live = Sound::default();
+                for more in samples.chunks(piece) {
+                    live.push(&bank, more, false);
+                }
+                live.push(&bank, &[], true);
+                assert!(live.mel == whole.mel, "{len} samples, {piece} at a time");
+            }
+        }
     }
 
     #[test]

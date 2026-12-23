@@ -12,6 +12,7 @@ const hud = ref<HudPayload>({
   message: null,
   audio_level: 0,
   elapsed_ms: 0,
+  live_text: "",
 });
 
 let unlisten: UnlistenFn | null = null;
@@ -54,45 +55,58 @@ const waveBarHeights = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-full w-full items-center justify-center p-2">
+  <div class="flex h-full w-full items-start justify-center px-2 py-3">
     <div
-      class="flex h-10 max-w-full items-center gap-2.5 rounded-full border border-line-strong bg-canvas px-4 text-[13px] text-ink shadow-md shadow-black/20"
+      class="border border-line-strong bg-canvas px-4 text-[13px] text-ink shadow-md shadow-black/20"
+      :class="hud.live_text ? 'w-full rounded-2xl pb-2.5' : 'max-w-80 rounded-full'"
     >
-      <span v-if="hud.status === 'recording'" class="relative flex h-2 w-2 shrink-0">
-        <span
-          class="absolute inline-flex h-full w-full rounded-full bg-accent opacity-60 motion-safe:animate-ping"
-        />
-        <span class="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-      </span>
-      <span
-        v-else-if="hud.status === 'transcribing'"
-        class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-accent"
-      />
-      <span
-        v-else
-        class="h-2 w-2 shrink-0 rounded-full"
-        :class="hud.status === 'error' ? 'bg-danger' : 'bg-accent'"
-      />
-
-      <!-- An error needs the room more than the model name does -->
-      <span v-if="hud.status === 'error'" class="line-clamp-2 min-w-0 text-[11px] leading-tight">
-        {{ hud.message || "Something went wrong" }}
-      </span>
-      <template v-else>
-        <span class="min-w-0 truncate font-medium">{{ hud.model_name }}</span>
-        <span v-if="statusLabel" class="shrink-0 text-xs tabular-nums text-muted">
-          {{ statusLabel }}
+      <div class="flex h-9.5 items-center gap-2.5">
+        <span v-if="hud.status === 'recording'" class="relative flex h-2 w-2 shrink-0">
+          <span
+            class="absolute inline-flex h-full w-full rounded-full bg-accent opacity-60 motion-safe:animate-ping"
+          />
+          <span class="relative inline-flex h-2 w-2 rounded-full bg-accent" />
         </span>
-      </template>
-
-      <span v-if="hud.status === 'recording'" class="flex h-5 shrink-0 items-center gap-[2px]">
         <span
-          v-for="(h, idx) in waveBarHeights"
-          :key="idx"
-          class="w-[3px] rounded-full bg-ink transition-[height] duration-75"
-          :style="{ height: `${h}px` }"
+          v-else-if="hud.status === 'transcribing'"
+          class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-line-strong border-t-accent"
         />
-      </span>
+        <span
+          v-else
+          class="h-2 w-2 shrink-0 rounded-full"
+          :class="hud.status === 'error' ? 'bg-danger' : 'bg-accent'"
+        />
+
+        <!-- An error needs the room more than the model name does -->
+        <span v-if="hud.status === 'error'" class="line-clamp-2 min-w-0 text-[11px] leading-tight">
+          {{ hud.message || "Something went wrong" }}
+        </span>
+        <template v-else>
+          <span class="min-w-0 truncate font-medium" :class="{ 'mr-auto': hud.live_text }">
+            {{ hud.model_name }}
+          </span>
+          <span v-if="statusLabel" class="shrink-0 text-xs tabular-nums text-muted">
+            {{ statusLabel }}
+          </span>
+        </template>
+
+        <span v-if="hud.status === 'recording'" class="flex h-5 shrink-0 items-center gap-[2px]">
+          <span
+            v-for="(h, idx) in waveBarHeights"
+            :key="idx"
+            class="w-[3px] rounded-full bg-ink transition-[height] duration-75"
+            :style="{ height: `${h}px` }"
+          />
+        </span>
+      </div>
+
+      <!-- Two lines; older text moves out at the top -->
+      <div
+        v-if="hud.live_text"
+        class="flex max-h-13 flex-col justify-end overflow-hidden text-[15px] leading-6.5"
+      >
+        <p class="wrap-anywhere">{{ hud.live_text }}</p>
+      </div>
     </div>
   </div>
 </template>

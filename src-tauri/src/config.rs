@@ -103,7 +103,7 @@ pub struct AppConfig {
     pub hud: HudConfig,
 }
 
-const OPENTHAI_PROFILE_NAME: &str = "OpenThai ASR Edge (on-device)";
+const DEFAULT_PROFILE_NAME: &str = "Paxa PoopeyASR (on-device)";
 
 fn default_timeout_secs() -> u64 {
     30
@@ -178,7 +178,7 @@ impl Default for AppConfig {
         let models = vec![
             ModelProfile {
                 id: "paxa-poopeyasr-streaming".to_string(),
-                name: "Paxa PoopeyASR (on-device)".to_string(),
+                name: DEFAULT_PROFILE_NAME.to_string(),
                 provider: ModelProvider::LocalOnnx,
                 hotkey_slot: Some(1),
                 base_url: String::new(),
@@ -237,34 +237,10 @@ impl Default for AppConfig {
                 timeout_secs: 30,
             },
             ModelProfile {
-                id: "local-whisper-server".to_string(),
-                name: "Local Whisper Server".to_string(),
-                provider: ModelProvider::OpenAiCompat,
-                hotkey_slot: Some(6),
-                base_url: "http://127.0.0.1:8000/v1".to_string(),
-                model: "Systran/faster-whisper-large-v3".to_string(),
-                api_key: None,
-                language: None,
-                prompt: None,
-                timeout_secs: 60,
-            },
-            ModelProfile {
-                id: "openthai-asr-edge".to_string(),
-                name: OPENTHAI_PROFILE_NAME.to_string(),
-                provider: ModelProvider::LocalOnnx,
-                hotkey_slot: Some(7),
-                base_url: String::new(),
-                model: catalog::OPENTHAI_EDGE.to_string(),
-                api_key: None,
-                language: None,
-                prompt: None,
-                timeout_secs: 60,
-            },
-            ModelProfile {
                 id: "visai-openspeech".to_string(),
                 name: "VISAI OpenSpeech (on-device)".to_string(),
                 provider: ModelProvider::LocalOnnx,
-                hotkey_slot: Some(8),
+                hotkey_slot: Some(6),
                 base_url: String::new(),
                 model: catalog::VISAI_OPENSPEECH.to_string(),
                 api_key: None,
@@ -299,21 +275,10 @@ impl AppConfig {
 
     /// Ensures invariants hold after loading or editing config.
     pub fn normalize(&mut self) {
+        self.replace_unknown_local_models();
         if self.models.is_empty() {
             *self = Self::default();
             return;
-        }
-
-        // The old "Bundled whisper.cpp (Stub)" profile never worked. Turn it into a usable on-device one.
-        for profile in &mut self.models {
-            if profile.provider == ModelProvider::LocalOnnx
-                && catalog::find(&profile.model).is_none()
-            {
-                profile.model = catalog::OPENTHAI_EDGE.to_string();
-                if profile.name.contains("Stub") {
-                    profile.name = OPENTHAI_PROFILE_NAME.to_string();
-                }
-            }
         }
 
         // Clamp hotkey slots to 1..=9 and remove duplicate slots (first wins).
@@ -334,6 +299,34 @@ impl AppConfig {
         if !self.models.iter().any(|m| m.id == self.active_model_id) {
             self.active_model_id = self.models[0].id.clone();
         }
+    }
+
+    /// Profiles can name an on-device model that VoiceDrop no longer has, such as OpenThai ASR
+    /// Edge or the old whisper.cpp stub. The default model takes their place, once.
+    fn replace_unknown_local_models(&mut self) {
+        let mut default_id = self
+            .models
+            .iter()
+            .find(|m| m.provider == ModelProvider::LocalOnnx && m.model == catalog::PAXA_POOPEYASR)
+            .map(|m| m.id.clone());
+        let active_id = &mut self.active_model_id;
+        self.models.retain_mut(|profile| {
+            if profile.provider != ModelProvider::LocalOnnx
+                || catalog::find(&profile.model).is_some()
+            {
+                return true;
+            }
+            if let Some(default_id) = &default_id {
+                if profile.id == *active_id {
+                    active_id.clone_from(default_id);
+                }
+                return false;
+            }
+            profile.model = catalog::PAXA_POOPEYASR.to_string();
+            profile.name = DEFAULT_PROFILE_NAME.to_string();
+            default_id = Some(profile.id.clone());
+            true
+        });
     }
 }
 
@@ -380,27 +373,49 @@ pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn old_sidecar_stub_profile_still_loads_and_becomes_usable() {
-        let defaults = AppConfig::default();
-        let stub = (defaults.models.iter())
-            .position(|m| m.model == catalog::OPENTHAI_EDGE)
-            .unwrap();
-        let mut json = serde_json::to_value(defaults).unwrap();
-        json["models"][0]["api_key"] = "keep-me".into();
-        json["models"][stub]["provider"] = "local_sidecar".into();
-        json["models"][stub]["model"] = "ggml-large-v3-turbo.bin".into();
-        json["models"][stub]["name"] = "Bundled whisper.cpp (Stub)".into();
+    /// A config with a cloud profile and on-device profiles for models that no longer exist.
+    fn config_with_removed_models() -> AppConfig {
+        let mut json = serde_json::to_value(AppConfig::default()).unwrap();
+        let mut models = json["models"].as_array().unwrap()[3..6].to_vec();
+        models[0]["api_key"] = "keep-me".into();
+        let removed = [
+            ("stub", "local_sidecar", "ggml-large-v3-turbo.bin"),
+            ("openthai", "local_onnx", "openthai-asr-edge"),
+        ];
+        for (profile, (id, provider, model)) in models[1..].iter_mut().zip(removed) {
+            profile["id"] = id.into();
+            profile["provider"] = provider.into();
+            profile["model"] = model.into();
+        }
+        json["models"] = models.into();
+        json["active_model_id"] = "openthai".into();
+        serde_json::from_value(json).unwrap()
+    }
 
-        let mut cfg: AppConfig = serde_json::from_value(json).unwrap();
+    #[test]
+    fn the_default_model_takes_the_place_of_removed_ones() {
+        let mut cfg = config_with_removed_models();
         cfg.normalize();
 
+        assert_eq!(cfg.models.len(), 2);
         assert_eq!(cfg.models[0].api_key.as_deref(), Some("keep-me"));
-        assert_eq!(cfg.models[stub].provider, ModelProvider::LocalOnnx);
-        assert_eq!(cfg.models[stub].model, catalog::OPENTHAI_EDGE);
-        assert_eq!(cfg.models[stub].name, OPENTHAI_PROFILE_NAME);
+        assert_eq!(cfg.models[1].model, catalog::PAXA_POOPEYASR);
+        assert_eq!(cfg.models[1].name, DEFAULT_PROFILE_NAME);
+        assert_eq!(cfg.models[1].hotkey_slot, Some(5));
+        assert_eq!(cfg.active_model_id, "stub");
         let saved = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(saved["models"][stub]["provider"], "local_onnx");
+        assert_eq!(saved["models"][1]["provider"], "local_onnx");
+    }
+
+    #[test]
+    fn removed_models_go_away_if_the_default_model_is_there_already() {
+        let mut cfg = config_with_removed_models();
+        cfg.models.push(AppConfig::default().models[0].clone());
+        cfg.normalize();
+
+        let ids: Vec<_> = cfg.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["groq-whisper-v3-turbo", "paxa-poopeyasr-streaming"]);
+        assert_eq!(cfg.active_model_id, "paxa-poopeyasr-streaming");
     }
 
     #[test]

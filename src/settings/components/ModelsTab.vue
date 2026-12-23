@@ -90,12 +90,9 @@ type Preset =
   | "poopeyasr"
   | "pruksa"
   | "pathumma"
-  | "openthai"
   | "visai"
   | "groq"
-  | "openai"
-  | "local_faster"
-  | "local_mlx";
+  | "openai";
 
 const presetGroups: { title: string; presets: { key: Preset; label: string }[] }[] = [
   {
@@ -104,7 +101,6 @@ const presetGroups: { title: string; presets: { key: Preset; label: string }[] }
       { key: "poopeyasr", label: "Paxa PoopeyASR" },
       { key: "pruksa", label: "Genius-Tree Pruksa v3.0" },
       { key: "pathumma", label: "Pathumma ASR Streaming" },
-      { key: "openthai", label: "OpenThai ASR Edge" },
       { key: "visai", label: "VISAI OpenSpeech" },
     ],
   },
@@ -113,13 +109,6 @@ const presetGroups: { title: string; presets: { key: Preset; label: string }[] }
     presets: [
       { key: "groq", label: "Groq Whisper" },
       { key: "openai", label: "OpenAI" },
-    ],
-  },
-  {
-    title: "Your own server",
-    presets: [
-      { key: "local_faster", label: "faster-whisper-server" },
-      { key: "local_mlx", label: "mlx-whisper or whisper.cpp" },
     ],
   },
 ];
@@ -160,26 +149,6 @@ function addPreset(preset: Preset) {
       prompt: null,
       timeout_secs: 30,
     },
-    local_faster: {
-      name: "Local faster-whisper-server",
-      provider: "openai_compat",
-      base_url: "http://127.0.0.1:8000/v1",
-      model: "Systran/faster-whisper-large-v3",
-      api_key: null,
-      language: null,
-      prompt: null,
-      timeout_secs: 60,
-    },
-    local_mlx: {
-      name: "Local mlx-whisper / whisper-server",
-      provider: "openai_compat",
-      base_url: "http://127.0.0.1:8080/v1",
-      model: "mlx-community/whisper-large-v3-turbo",
-      api_key: null,
-      language: null,
-      prompt: null,
-      timeout_secs: 60,
-    },
     poopeyasr: {
       name: "Paxa PoopeyASR (on-device)",
       provider: "local_onnx",
@@ -205,16 +174,6 @@ function addPreset(preset: Preset) {
       provider: "local_onnx",
       base_url: "",
       model: "pathumma-streaming",
-      api_key: null,
-      language: null,
-      prompt: null,
-      timeout_secs: 60,
-    },
-    openthai: {
-      name: "OpenThai ASR Edge (on-device)",
-      provider: "local_onnx",
-      base_url: "",
-      model: "openthai-asr-edge",
       api_key: null,
       language: null,
       prompt: null,

@@ -11,7 +11,6 @@ use tauri::{AppHandle, Manager};
 pub const PAXA_POOPEYASR: &str = "paxa-poopeyasr-streaming";
 pub const PRUKSA_STREAMING: &str = "pruksa-streaming";
 pub const PATHUMMA_STREAMING: &str = "pathumma-streaming";
-pub const OPENTHAI_EDGE: &str = "openthai-asr-edge";
 pub const VISAI_OPENSPEECH: &str = "visai-openspeech";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,8 +18,14 @@ pub enum EngineKind {
     PoopeyAsr,
     Pruksa,
     Pathumma,
-    OpenThaiEdge,
     VisaiOpenSpeech,
+}
+
+impl EngineKind {
+    /// Whether the model can show text while the user is still speaking.
+    pub fn reads_live(self) -> bool {
+        matches!(self, Self::PoopeyAsr)
+    }
 }
 
 #[derive(Debug)]
@@ -82,7 +87,7 @@ pub static CATALOG: &[LocalModel] = &[
         id: PAXA_POOPEYASR,
         name: "Paxa PoopeyASR (streaming)",
         engine: EngineKind::PoopeyAsr,
-        description: "Smallest download. Thai, English and Isan. Numbers are written as words.",
+        description: "Shows the text while you speak. Smallest download. Thai, English and Isan. Numbers are written as words.",
         languages: &[],
         credit: "Paxa PoopeyASR by Paxa Labs; ONNX conversion by PyThaiNLP",
         license: "CC BY-SA 4.0",
@@ -199,42 +204,10 @@ pub static CATALOG: &[LocalModel] = &[
         ],
     },
     LocalModel {
-        id: OPENTHAI_EDGE,
-        name: "OpenThai 2.1 ASR Edge",
-        engine: EngineKind::OpenThaiEdge,
-        description: "Fastest. Thai, with English words mostly in Latin letters. Numbers are written as words.",
-        languages: &[],
-        credit: "OpenThai2.1 ASR Edge by iApp Technology",
-        license: "OpenThai Community License 1.1 (commercial use is free up to USD 10M yearly revenue)",
-        homepage: "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205",
-        repo: "iapp/OpenThai2.1-ASR-Edge-20261205",
-        revision: "3791e157165e9f72d1c7010858de5228203be860",
-        files: &[
-            ModelFile {
-                name: "encoder.onnx",
-                remote_path: "onnx/encoder.onnx",
-                size: 115_283_854,
-                sha256: "8a0ea0e3d1b840b69cbc2feeabbf00e11a7c15ca9acc5928b88788cdaa7917e1",
-            },
-            ModelFile {
-                name: "decoder_joint.onnx",
-                remote_path: "onnx/decoder_joint.onnx",
-                size: 25_941_828,
-                sha256: "e6639872668e2707c9af28f59abca759940e5b5d308972df3fa077d25456c9e2",
-            },
-            ModelFile {
-                name: "tokenizer.model",
-                remote_path: "onnx/tokenizer.model",
-                size: 41_929,
-                sha256: "c822212df292d1f21ed12733a45e5c6dc646e9cb566026f88f47ec7827b6f3a6",
-            },
-        ],
-    },
-    LocalModel {
         id: VISAI_OPENSPEECH,
         name: "VISAI OpenSpeech",
         engine: EngineKind::VisaiOpenSpeech,
-        description: "More accurate, slower. Thai, English and Chinese. Research preview.",
+        description: "Thai, English and Chinese. Research preview.",
         languages: &["th", "en", "zh"],
         credit: "VISAI OpenSpeech by VISAI AI; int8 conversion by OhMeet",
         license: "CC BY-SA 4.0",

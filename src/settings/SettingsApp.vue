@@ -42,6 +42,7 @@ const hud = ref<HudPayload>({
   message: null,
   audio_level: 0,
   elapsed_ms: 0,
+  live_text: "",
 });
 const history = ref<HistoryEntry[]>([]);
 

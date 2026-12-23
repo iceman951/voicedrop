@@ -10,7 +10,10 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
 use serde::Serialize;
 
-use self::resample::{downmix_to_mono, encode_wav_16k_mono_pcm16, resample_to_16k, TARGET_SAMPLE_RATE};
+use self::resample::{
+    downmix_to_mono, encode_wav_16k_mono_pcm16, resample_to_16k, to_pcm16, LiveResampler,
+    TARGET_SAMPLE_RATE,
+};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AudioInputDevice {
@@ -26,6 +29,47 @@ pub struct RecordedAudio {
     pub native_channels: u16,
 }
 
+/// Sample rate and channel count of the microphone.
+type NativeFormat = (u32, u16);
+
+/// Reads a recording that is still going on.
+pub struct LiveAudio {
+    buffer: Arc<Mutex<Vec<f32>>>,
+    channels: usize,
+    /// Buffered samples read so far, over all channels.
+    read: usize,
+    resampler: LiveResampler,
+}
+
+impl LiveAudio {
+    fn new(buffer: Arc<Mutex<Vec<f32>>>, (sample_rate, channels): NativeFormat) -> Self {
+        Self {
+            buffer,
+            channels: channels.max(1) as usize,
+            read: 0,
+            resampler: LiveResampler::new(sample_rate),
+        }
+    }
+
+    /// Returns the sound since the last call. The pieces together are the start of what the WAV
+    /// of the finished recording holds.
+    pub fn read_new(&mut self) -> Vec<f32> {
+        let new = match self.buffer.lock() {
+            Ok(buffer) => {
+                let end = buffer.len() - buffer.len() % self.channels;
+                buffer[self.read..end].to_vec()
+            }
+            Err(_) => return Vec::new(),
+        };
+        self.read += new.len();
+        self.resampler
+            .push(&downmix_to_mono(&new, self.channels))
+            .into_iter()
+            .map(|sample| f32::from(to_pcm16(sample)) / 32_768.0)
+            .collect()
+    }
+}
+
 /// Active microphone recording session running on a dedicated OS thread.
 ///
 /// `cpal::Stream` is `!Send` on Windows (WASAPI) and macOS (CoreAudio), so the
@@ -35,6 +79,8 @@ pub struct ActiveRecording {
     result_rx: Option<mpsc::Receiver<Result<RecordedAudio>>>,
     worker: Option<JoinHandle<()>>,
     live_level_bits: Arc<AtomicU32>,
+    buffer: Arc<Mutex<Vec<f32>>>,
+    format: NativeFormat,
     started_at: Instant,
 }
 
@@ -42,11 +88,13 @@ impl ActiveRecording {
     /// Spawns a dedicated audio capture thread and waits for the input stream
     /// to initialize cleanly before returning.
     pub fn start(preferred_device: Option<String>) -> Result<Self> {
-        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<NativeFormat>>(1);
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (result_tx, result_rx) = mpsc::channel::<Result<RecordedAudio>>();
         let live_level_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
         let level_clone = Arc::clone(&live_level_bits);
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        let buffer_clone = Arc::clone(&buffer);
 
         let worker = thread::Builder::new()
             .name("voicedrop-audio-capture".to_string())
@@ -54,6 +102,7 @@ impl ActiveRecording {
                 capture_thread_main(
                     preferred_device,
                     level_clone,
+                    buffer_clone,
                     ready_tx,
                     stop_rx,
                     result_tx,
@@ -62,11 +111,13 @@ impl ActiveRecording {
             .context("Failed to spawn dedicated audio capture thread")?;
 
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
+            Ok(Ok(format)) => Ok(Self {
                 stop_tx: Some(stop_tx),
                 result_rx: Some(result_rx),
                 worker: Some(worker),
                 live_level_bits,
+                buffer,
+                format,
                 started_at: Instant::now(),
             }),
             Ok(Err(err)) => {
@@ -83,6 +134,11 @@ impl ActiveRecording {
     /// Returns a normalized live microphone level in `[0.0, 1.0]` for HUD animation.
     pub fn current_level(&self) -> f32 {
         f32::from_bits(self.live_level_bits.load(Ordering::Relaxed))
+    }
+
+    /// Returns a reader for the sound recorded so far and from now on.
+    pub fn live_audio(&self) -> LiveAudio {
+        LiveAudio::new(Arc::clone(&self.buffer), self.format)
     }
 
     /// Returns elapsed recording duration in milliseconds.
@@ -159,7 +215,8 @@ pub fn list_input_devices() -> Result<Vec<AudioInputDevice>> {
 fn capture_thread_main(
     preferred_device: Option<String>,
     live_level_bits: Arc<AtomicU32>,
-    ready_tx: mpsc::SyncSender<Result<()>>,
+    buffer: Arc<Mutex<Vec<f32>>>,
+    ready_tx: mpsc::SyncSender<Result<NativeFormat>>,
     stop_rx: mpsc::Receiver<()>,
     result_tx: mpsc::Sender<Result<RecordedAudio>>,
 ) {
@@ -188,9 +245,9 @@ fn capture_thread_main(
     let native_channels = supported_config.channels();
     let stream_config: cpal::StreamConfig = supported_config.into();
 
-    let buffer: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(
-        (native_sample_rate as usize) * (native_channels as usize) * 8,
-    )));
+    if let Ok(mut samples) = buffer.lock() {
+        samples.reserve((native_sample_rate as usize) * (native_channels as usize) * 8);
+    }
 
     let err_fn = |err| {
         tracing::error!("cpal input stream error: {err}");
@@ -259,7 +316,7 @@ fn capture_thread_main(
         ?sample_format,
         "Audio capture stream started"
     );
-    let _ = ready_tx.send(Ok(()));
+    let _ = ready_tx.send(Ok((native_sample_rate, native_channels)));
 
     // Wait until stop signal arrives (or sender drops).
     let _ = stop_rx.recv();
@@ -353,4 +410,34 @@ fn finalize_recorded_buffer(
         native_sample_rate,
         native_channels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_audio_is_the_start_of_the_finished_wav() {
+        for (rate, channels) in [(48_000, 2), (44_100, 1), (16_000, 1), (8_000, 1)] {
+            let sound: Vec<f32> = (0..rate as usize * channels as usize)
+                .map(|i| (i as f32 * 0.013).sin() * 1.1)
+                .collect();
+            let buffer = Arc::new(Mutex::new(Vec::new()));
+            let mut live = LiveAudio::new(Arc::clone(&buffer), (rate, channels));
+            let mut heard = Vec::new();
+            for piece in sound.chunks(978) {
+                buffer.lock().unwrap().extend_from_slice(piece);
+                heard.extend(live.read_new());
+            }
+
+            let wav = finalize_recorded_buffer(&buffer, rate, channels).unwrap().wav_bytes;
+            let finished: Vec<f32> = hound::WavReader::new(&wav[..])
+                .unwrap()
+                .samples::<i16>()
+                .map(|s| f32::from(s.unwrap()) / 32_768.0)
+                .collect();
+            assert!(finished.len() - heard.len() < 32, "{rate} Hz lags too far behind");
+            assert!(heard[..] == finished[..heard.len()], "{rate} Hz differs");
+        }
+    }
 }
