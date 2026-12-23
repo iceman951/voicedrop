@@ -5,6 +5,8 @@ pub mod catalog;
 pub mod download;
 mod features;
 mod openthai;
+mod paxa;
+mod rnnt;
 mod tokenizer;
 mod visai;
 
@@ -130,6 +132,9 @@ fn unload(model_id: &str) {
 fn load_engine(model: &LocalModel, dir: &Path) -> Result<Box<dyn LocalEngine>> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     Ok(match model.engine {
+        EngineKind::PoopeyAsr => Box::new(paxa::PoopeyAsr::load(dir, threads)?),
+        EngineKind::Pruksa => Box::new(rnnt::Pruksa::load(dir, threads)?),
+        EngineKind::Pathumma => Box::new(rnnt::Pathumma::load(dir, threads)?),
         EngineKind::OpenThaiEdge => Box::new(openthai::OpenThaiEdge::load(dir, threads)?),
         EngineKind::VisaiOpenSpeech => Box::new(visai::VisaiOpenSpeech::load(dir, threads)?),
     })
@@ -280,6 +285,10 @@ mod tests {
             .collect();
         files.sort();
         for model in catalog::CATALOG {
+            if !model.is_installed(&root) {
+                println!("# {} is not downloaded, skipped", model.id);
+                continue;
+            }
             let transcriber = LocalTranscriber::new(model.id, root.clone()).expect("installed");
             let started = std::time::Instant::now();
             transcriber.preload().expect("load");

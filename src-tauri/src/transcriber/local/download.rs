@@ -199,12 +199,12 @@ mod tests {
     use super::*;
     use crate::transcriber::local::{catalog, LocalTranscriber};
 
-    /// Fetches about 140 MB: `cargo test downloads_and_deletes -- --ignored`
+    /// Fetches about 57 MB: `cargo test downloads_and_deletes -- --ignored`
     #[tokio::test]
     #[ignore = "downloads a model"]
     async fn downloads_and_deletes() {
         let root = std::env::temp_dir().join("voicedrop-download-test");
-        let model = catalog::find(catalog::OPENTHAI_EDGE).expect("in catalog");
+        let model = catalog::find(catalog::PAXA_POOPEYASR).expect("in catalog");
 
         // Cancelling leaves nothing half-written behind.
         let err = download(model, &root, |_| cancel(model.id))

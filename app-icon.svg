@@ -1,22 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0f172a" />
-      <stop offset="100%" stop-color="#1e293b" />
-    </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#22d3ee" />
-      <stop offset="100%" stop-color="#10b981" />
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#333333" />
+      <stop offset="1" stop-color="#0d0d0d" />
     </linearGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)" stroke="#334155" stroke-width="12" />
-  <!-- Microphone capsule -->
-  <rect x="208" y="108" width="96" height="176" rx="48" fill="url(#accent)" />
-  <!-- Stand arc -->
-  <path d="M156 236 C156 302 200 344 256 344 C312 344 356 302 356 236" fill="none" stroke="#e2e8f0" stroke-width="24" stroke-linecap="round" />
-  <line x1="256" y1="344" x2="256" y2="396" stroke="#e2e8f0" stroke-width="24" stroke-linecap="round" />
-  <line x1="204" y1="396" x2="308" y2="396" stroke="#e2e8f0" stroke-width="24" stroke-linecap="round" />
-  <!-- Acoustic wave accents -->
-  <line x1="112" y1="184" x2="112" y2="244" stroke="#22d3ee" stroke-width="18" stroke-linecap="round" opacity="0.7" />
-  <line x1="400" y1="184" x2="400" y2="244" stroke="#10b981" stroke-width="18" stroke-linecap="round" opacity="0.7" />
+  <path d="M326.0 24.0C372.6 24.0 395.9 24.0 417.0 30.9L421.1 31.9C448.5 41.9 470.1 63.5 480.1 90.9C488.0 116.1 488.0 139.4 488.0 186.0L488.0 326.0C488.0 372.6 488.0 395.9 480.1 421.1C470.1 448.5 448.5 470.1 421.1 480.1L417.0 481.1C395.9 488.0 372.6 488.0 326.0 488.0L186.0 488.0C139.4 488.0 116.1 488.0 95.0 481.1L90.9 480.1C63.5 470.1 41.9 448.5 31.9 421.1C24.0 395.9 24.0 372.6 24.0 326.0L24.0 186.0C24.0 139.4 24.0 116.1 31.9 90.9C41.9 63.5 63.5 41.9 90.9 31.9L95.0 30.9C116.1 24.0 139.4 24.0 186.0 24.0Z" fill="url(#bg)" />
+  <!-- Drop -->
+  <path d="M256 104C222 146 148 218 148 296A108 108 0 0 0 364 296C364 218 290 146 256 104Z" fill="#ffffff" stroke="#ffffff" stroke-width="16" stroke-linejoin="round" />
+  <!-- Voice -->
+  <g stroke="#111111" stroke-width="26" stroke-linecap="round">
+    <path d="M206 280V312" />
+    <path d="M256 246V346" />
+    <path d="M306 280V312" />
+  </g>
 </svg>

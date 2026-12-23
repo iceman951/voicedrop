@@ -4,6 +4,7 @@ use tauri::menu::{CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, Subm
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+use crate::icon;
 use crate::state::{AppState, HudStatus};
 
 pub const TRAY_ID: &str = "voicedrop-tray";
@@ -65,7 +66,7 @@ pub fn init_tray(app: &AppHandle) -> Result<()> {
     Ok(())
 }
 
-/// Rebuilds the dynamic tray menu and updates the tray icon accent color to reflect
+/// Rebuilds the dynamic tray menu and updates the tray icon to reflect
 /// the current active model and dictation state.
 pub fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
@@ -171,61 +172,15 @@ fn build_tray_menu(app: &AppHandle) -> Result<Menu<Wry>> {
     Ok(menu)
 }
 
-/// Renders a crisp 32x32 procedural RGBA tray icon reflecting current dictation status.
+/// The logo in black and white. It inverts while recording, dims while transcribing, and only an
+/// error adds a color.
 fn render_tray_icon(status: HudStatus) -> Image<'static> {
     const SIZE: u32 = 32;
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-
-    let (accent_r, accent_g, accent_b) = match status {
-        HudStatus::Idle => (34u8, 211u8, 238u8),         // Cyan
-        HudStatus::Recording => (244u8, 63u8, 94u8),     // Rose-Red
-        HudStatus::Transcribing => (245u8, 158u8, 11u8), // Amber
-        HudStatus::Error => (249u8, 115u8, 22u8),        // Orange
+    let (plate, drop) = match status {
+        HudStatus::Idle => (icon::BLACK, icon::WHITE),
+        HudStatus::Recording => (icon::WHITE, icon::BLACK),
+        HudStatus::Transcribing => (icon::BLACK, [0x8c, 0x8c, 0x8c]),
+        HudStatus::Error => (icon::BLACK, [0xff, 0x5a, 0x4f]),
     };
-
-    let s = SIZE as f32;
-    let cx = s * 0.5;
-    let cy = s * 0.5;
-
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            let dist_circle = (fx - cx).hypot(fy - cy) - (s * 0.44);
-            if dist_circle > 1.0 {
-                continue;
-            }
-
-            let alpha = (1.0 - dist_circle).clamp(0.0, 1.0);
-            let nx = (fx - cx) / (s * 0.5);
-            let ny = (fy - cy) / (s * 0.5);
-
-            // Microphone capsule in center
-            let cap_dx = nx.abs();
-            let cap_dy = (ny + 0.14).abs() - 0.16;
-            let cap_dist = cap_dx.hypot(cap_dy.max(0.0)) - 0.21;
-
-            // Stand arc + stem
-            let arc_r = nx.hypot(ny + 0.04);
-            let in_arc = ny > -0.04 && (arc_r - 0.37).abs() < 0.075;
-            let in_stem = nx.abs() < 0.075 && ny > 0.31 && ny < 0.56;
-            let in_base = nx.abs() < 0.24 && (ny - 0.56).abs() < 0.07;
-
-            let (r, g, b) = if cap_dist <= 0.0 {
-                (accent_r, accent_g, accent_b)
-            } else if in_arc || in_stem || in_base {
-                (241u8, 245u8, 249u8)
-            } else {
-                (15u8, 23u8, 42u8)
-            };
-
-            let idx = ((y * SIZE + x) * 4) as usize;
-            rgba[idx] = r;
-            rgba[idx + 1] = g;
-            rgba[idx + 2] = b;
-            rgba[idx + 3] = (alpha * 255.0).round() as u8;
-        }
-    }
-
-    Image::new_owned(rgba, SIZE, SIZE)
+    Image::new_owned(icon::render(SIZE, plate, drop), SIZE, SIZE)
 }

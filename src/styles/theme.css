@@ -1,0 +1,22 @@
+/* Colors shared by the settings window and the floating pill. Light only, with black as the accent. */
+@theme {
+  --color-canvas: #ffffff;
+  --color-sidebar: #f7f7f7;
+  --color-surface: #f5f5f5;
+  --color-raised: #ebebeb;
+  --color-line: #e5e5e5;
+  --color-line-strong: #d0d0d0;
+
+  --color-ink: #111111;
+  --color-muted: #525252;
+  --color-faint: #666666;
+
+  --color-accent: #111111;
+  --color-accent-hover: #333333;
+  --color-on-accent: #ffffff;
+
+  /* Only for messages about the state of something, never for decoration. */
+  --color-ok: #15803d;
+  --color-warn: #9a4a06;
+  --color-danger: #c62828;
+}

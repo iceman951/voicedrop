@@ -177,10 +177,46 @@ impl Default for AppConfig {
     fn default() -> Self {
         let models = vec![
             ModelProfile {
+                id: "paxa-poopeyasr-streaming".to_string(),
+                name: "Paxa PoopeyASR (on-device)".to_string(),
+                provider: ModelProvider::LocalOnnx,
+                hotkey_slot: Some(1),
+                base_url: String::new(),
+                model: catalog::PAXA_POOPEYASR.to_string(),
+                api_key: None,
+                language: None,
+                prompt: None,
+                timeout_secs: 60,
+            },
+            ModelProfile {
+                id: "pruksa-streaming".to_string(),
+                name: "Genius-Tree Pruksa v3.0 (on-device)".to_string(),
+                provider: ModelProvider::LocalOnnx,
+                hotkey_slot: Some(2),
+                base_url: String::new(),
+                model: catalog::PRUKSA_STREAMING.to_string(),
+                api_key: None,
+                language: None,
+                prompt: None,
+                timeout_secs: 60,
+            },
+            ModelProfile {
+                id: "pathumma-streaming".to_string(),
+                name: "Pathumma ASR Streaming (on-device)".to_string(),
+                provider: ModelProvider::LocalOnnx,
+                hotkey_slot: Some(3),
+                base_url: String::new(),
+                model: catalog::PATHUMMA_STREAMING.to_string(),
+                api_key: None,
+                language: None,
+                prompt: None,
+                timeout_secs: 60,
+            },
+            ModelProfile {
                 id: "groq-whisper-v3-turbo".to_string(),
                 name: "Groq Whisper v3 Turbo".to_string(),
                 provider: ModelProvider::OpenAiCompat,
-                hotkey_slot: Some(1),
+                hotkey_slot: Some(4),
                 base_url: "https://api.groq.com/openai/v1".to_string(),
                 model: "whisper-large-v3-turbo".to_string(),
                 api_key: None,
@@ -192,7 +228,7 @@ impl Default for AppConfig {
                 id: "openai-gpt4o-mini-transcribe".to_string(),
                 name: "OpenAI GPT-4o Mini Transcribe".to_string(),
                 provider: ModelProvider::OpenAiCompat,
-                hotkey_slot: Some(2),
+                hotkey_slot: Some(5),
                 base_url: "https://api.openai.com/v1".to_string(),
                 model: "gpt-4o-mini-transcribe".to_string(),
                 api_key: None,
@@ -204,7 +240,7 @@ impl Default for AppConfig {
                 id: "local-whisper-server".to_string(),
                 name: "Local Whisper Server".to_string(),
                 provider: ModelProvider::OpenAiCompat,
-                hotkey_slot: Some(3),
+                hotkey_slot: Some(6),
                 base_url: "http://127.0.0.1:8000/v1".to_string(),
                 model: "Systran/faster-whisper-large-v3".to_string(),
                 api_key: None,
@@ -216,7 +252,7 @@ impl Default for AppConfig {
                 id: "openthai-asr-edge".to_string(),
                 name: OPENTHAI_PROFILE_NAME.to_string(),
                 provider: ModelProvider::LocalOnnx,
-                hotkey_slot: Some(4),
+                hotkey_slot: Some(7),
                 base_url: String::new(),
                 model: catalog::OPENTHAI_EDGE.to_string(),
                 api_key: None,
@@ -228,7 +264,7 @@ impl Default for AppConfig {
                 id: "visai-openspeech".to_string(),
                 name: "VISAI OpenSpeech (on-device)".to_string(),
                 provider: ModelProvider::LocalOnnx,
-                hotkey_slot: Some(5),
+                hotkey_slot: Some(8),
                 base_url: String::new(),
                 model: catalog::VISAI_OPENSPEECH.to_string(),
                 api_key: None,
@@ -346,20 +382,39 @@ mod tests {
 
     #[test]
     fn old_sidecar_stub_profile_still_loads_and_becomes_usable() {
-        let mut json = serde_json::to_value(AppConfig::default()).unwrap();
+        let defaults = AppConfig::default();
+        let stub = (defaults.models.iter())
+            .position(|m| m.model == catalog::OPENTHAI_EDGE)
+            .unwrap();
+        let mut json = serde_json::to_value(defaults).unwrap();
         json["models"][0]["api_key"] = "keep-me".into();
-        json["models"][3]["provider"] = "local_sidecar".into();
-        json["models"][3]["model"] = "ggml-large-v3-turbo.bin".into();
-        json["models"][3]["name"] = "Bundled whisper.cpp (Stub)".into();
+        json["models"][stub]["provider"] = "local_sidecar".into();
+        json["models"][stub]["model"] = "ggml-large-v3-turbo.bin".into();
+        json["models"][stub]["name"] = "Bundled whisper.cpp (Stub)".into();
 
         let mut cfg: AppConfig = serde_json::from_value(json).unwrap();
         cfg.normalize();
 
         assert_eq!(cfg.models[0].api_key.as_deref(), Some("keep-me"));
-        assert_eq!(cfg.models[3].provider, ModelProvider::LocalOnnx);
-        assert_eq!(cfg.models[3].model, catalog::OPENTHAI_EDGE);
-        assert_eq!(cfg.models[3].name, OPENTHAI_PROFILE_NAME);
+        assert_eq!(cfg.models[stub].provider, ModelProvider::LocalOnnx);
+        assert_eq!(cfg.models[stub].model, catalog::OPENTHAI_EDGE);
+        assert_eq!(cfg.models[stub].name, OPENTHAI_PROFILE_NAME);
         let saved = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(saved["models"][3]["provider"], "local_onnx");
+        assert_eq!(saved["models"][stub]["provider"], "local_onnx");
+    }
+
+    #[test]
+    fn a_new_installation_starts_with_poopeyasr() {
+        let mut cfg = AppConfig::default();
+        let slots: Vec<_> = cfg.models.iter().map(|m| m.hotkey_slot).collect();
+        cfg.normalize();
+
+        let active = cfg.active_model().unwrap();
+        assert_eq!(active.provider, ModelProvider::LocalOnnx);
+        assert_eq!(active.model, catalog::PAXA_POOPEYASR);
+        assert_eq!(active.hotkey_slot, Some(1));
+        // Every default model keeps its own hotkey.
+        assert!(slots.iter().all(Option::is_some));
+        assert_eq!(slots, cfg.models.iter().map(|m| m.hotkey_slot).collect::<Vec<_>>());
     }
 }

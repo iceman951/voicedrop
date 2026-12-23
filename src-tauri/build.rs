@@ -4,6 +4,9 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
+#[path = "src/icon.rs"]
+mod icon;
+
 fn main() {
     ensure_default_icons();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -86,7 +89,7 @@ fn ensure_default_icons() {
     let icon_icns_path = icons_dir.join("icon.icns");
 
     if !png_32_path.exists() || !icon_ico_path.exists() {
-        let rgba_32 = render_voicedrop_icon(32);
+        let rgba_32 = icon::render(32, icon::BLACK, icon::WHITE);
         if !png_32_path.exists() {
             let _ = fs::write(&png_32_path, encode_png(32, 32, &rgba_32));
         }
@@ -96,7 +99,7 @@ fn ensure_default_icons() {
     }
 
     if !png_128_path.exists() || !icon_icns_path.exists() || !icon_png_path.exists() {
-        let rgba_128 = render_voicedrop_icon(128);
+        let rgba_128 = icon::render(128, icon::BLACK, icon::WHITE);
         let png_128 = encode_png(128, 128, &rgba_128);
         if !png_128_path.exists() {
             let _ = fs::write(&png_128_path, &png_128);
@@ -110,83 +113,9 @@ fn ensure_default_icons() {
     }
 
     if !png_256_path.exists() {
-        let rgba_256 = render_voicedrop_icon(256);
+        let rgba_256 = icon::render(256, icon::BLACK, icon::WHITE);
         let _ = fs::write(&png_256_path, encode_png(256, 256, &rgba_256));
     }
-}
-
-fn render_voicedrop_icon(size: u32) -> Vec<u8> {
-    let mut buf = vec![0u8; (size * size * 4) as usize];
-    let s = size as f32;
-    let cx = s * 0.5;
-    let cy = s * 0.5;
-    let half = s * 0.44;
-    let radius = s * 0.22;
-
-    for y in 0..size {
-        for x in 0..size {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-
-            // Signed distance to rounded square background
-            let dx = (fx - cx).abs() - (half - radius);
-            let dy = (fy - cy).abs() - (half - radius);
-            let dist_bg = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - radius;
-
-            let idx = ((y * size + x) * 4) as usize;
-            if dist_bg > 1.0 {
-                continue;
-            }
-
-            let alpha_bg = (1.0 - dist_bg).clamp(0.0, 1.0);
-            let t = ((fx + fy) / (2.0 * s)).clamp(0.0, 1.0);
-            let mut r = 15.0 + 15.0 * t;
-            let mut g = 23.0 + 18.0 * t;
-            let mut b = 42.0 + 17.0 * t;
-
-            // Normalized coords in [-1, 1]
-            let nx = (fx - cx) / (s * 0.5);
-            let ny = (fy - cy) / (s * 0.5);
-
-            // Microphone capsule centered at (0, -0.10)
-            let cap_dx = nx.abs();
-            let cap_dy = (ny + 0.12).abs() - 0.16;
-            let cap_dist = cap_dx.hypot(cap_dy.max(0.0)) - 0.19;
-
-            // Stand stem & base
-            let in_stem = nx.abs() < 0.055 && ny > 0.28 && ny < 0.54;
-            let in_base = nx.abs() < 0.22 && (ny - 0.54).abs() < 0.05;
-
-            // Stand cradle arc
-            let arc_r = nx.hypot(ny + 0.04);
-            let in_arc = ny > -0.04 && (arc_r - 0.34).abs() < 0.05;
-
-            // Side acoustic bars
-            let in_bars = (nx.abs() - 0.56).abs() < 0.045 && (ny + 0.08).abs() < 0.14;
-
-            if cap_dist <= 0.0 {
-                let mt = ((ny + 0.5) * 0.9).clamp(0.0, 1.0);
-                r = 34.0 * (1.0 - mt) + 16.0 * mt;
-                g = 211.0 * (1.0 - mt) + 185.0 * mt;
-                b = 238.0 * (1.0 - mt) + 129.0 * mt;
-            } else if in_arc || in_stem || in_base {
-                r = 226.0;
-                g = 232.0;
-                b = 240.0;
-            } else if in_bars {
-                r = 34.0;
-                g = 211.0;
-                b = 238.0;
-            }
-
-            buf[idx] = r.round() as u8;
-            buf[idx + 1] = g.round() as u8;
-            buf[idx + 2] = b.round() as u8;
-            buf[idx + 3] = (alpha_bg * 255.0).round() as u8;
-        }
-    }
-
-    buf
 }
 
 fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {

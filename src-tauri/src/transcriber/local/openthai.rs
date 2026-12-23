@@ -7,11 +7,12 @@ use anyhow::Result;
 use ort::session::Session;
 use ort::value::Tensor;
 
-use super::features::{LogMel, N_MELS};
+use super::features::LogMel;
 use super::tokenizer::Tokenizer;
 use super::{argmax, open_session, LocalEngine};
 
 // Fixed by the model (`onnx/meta.json`).
+const N_MELS: usize = 80;
 const BLANK: usize = 2048;
 /// The last logits choose how many encoder frames to advance: 0, 1, 2, 3 or 4.
 const DURATION_COUNT: usize = 5;
@@ -28,7 +29,7 @@ pub struct OpenThaiEdge {
 impl OpenThaiEdge {
     pub fn load(dir: &Path, threads: usize) -> Result<Self> {
         Ok(Self {
-            features: LogMel::new(),
+            features: LogMel::offline(N_MELS),
             encoder: open_session(&dir.join("encoder.onnx"), threads)?,
             // A tiny graph called once per token: extra threads only add overhead.
             decoder: open_session(&dir.join("decoder_joint.onnx"), 1)?,

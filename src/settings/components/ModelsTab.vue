@@ -1,18 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import LocalModelPanel from "./LocalModelPanel.vue";
+import AdvancedSection from "./ui/AdvancedSection.vue";
+import NumberField from "./ui/NumberField.vue";
+import { shortcutKeys } from "../shortcuts";
 import { useLocalModels } from "../useLocalModels";
-import {
-  Check,
-  Cpu,
-  Eye,
-  EyeOff,
-  Loader2,
-  Plus,
-  Server,
-  Trash2,
-  Wifi,
-} from "lucide-vue-next";
+import { Check, Eye, EyeOff, Loader2, Plus } from "lucide-vue-next";
 import { testModelConnection } from "../../api";
 import type { AppConfig, ModelProfile, ModelProvider } from "../../types";
 
@@ -44,7 +37,10 @@ function cloneConfig(): AppConfig {
   return JSON.parse(JSON.stringify(props.config)) as AppConfig;
 }
 
+const editor = ref<HTMLElement | null>(null);
+
 function selectProfile(id: string) {
+  if (editor.value) editor.value.scrollTop = 0;
   selectedId.value = id;
   showApiKey.value = false;
   testResult.value = null;
@@ -90,14 +86,60 @@ function nextAvailableSlot(models: ModelProfile[]): number | null {
   return null;
 }
 
-function addPreset(
-  preset: "groq" | "openai" | "local_faster" | "local_mlx" | "openthai" | "visai",
-) {
+type Preset =
+  | "poopeyasr"
+  | "pruksa"
+  | "pathumma"
+  | "openthai"
+  | "visai"
+  | "groq"
+  | "openai"
+  | "local_faster"
+  | "local_mlx";
+
+const presetGroups: { title: string; presets: { key: Preset; label: string }[] }[] = [
+  {
+    title: "On this computer",
+    presets: [
+      { key: "poopeyasr", label: "Paxa PoopeyASR" },
+      { key: "pruksa", label: "Genius-Tree Pruksa v3.0" },
+      { key: "pathumma", label: "Pathumma ASR Streaming" },
+      { key: "openthai", label: "OpenThai ASR Edge" },
+      { key: "visai", label: "VISAI OpenSpeech" },
+    ],
+  },
+  {
+    title: "Cloud, needs an API key",
+    presets: [
+      { key: "groq", label: "Groq Whisper" },
+      { key: "openai", label: "OpenAI" },
+    ],
+  },
+  {
+    title: "Your own server",
+    presets: [
+      { key: "local_faster", label: "faster-whisper-server" },
+      { key: "local_mlx", label: "mlx-whisper or whisper.cpp" },
+    ],
+  },
+];
+
+const addMenu = ref<HTMLElement | null>(null);
+const addMenuOpen = ref(false);
+
+function closeAddMenuOutside(event: PointerEvent) {
+  if (!addMenu.value?.contains(event.target as Node)) addMenuOpen.value = false;
+}
+onMounted(() => document.addEventListener("pointerdown", closeAddMenuOutside));
+onUnmounted(() => document.removeEventListener("pointerdown", closeAddMenuOutside));
+
+function addPreset(preset: Preset) {
+  addMenuOpen.value = false;
   const next = cloneConfig();
   const id = `${preset}-${Date.now().toString(36)}`;
   const slot = nextAvailableSlot(next.models);
 
-  const templates: Record<typeof preset, Omit<ModelProfile, "id" | "hotkey_slot">> = {
+  const templates: Record<Preset, Omit<ModelProfile, "id" | "hotkey_slot">> = {
     groq: {
       name: "Groq Whisper v3 Turbo",
       provider: "openai_compat",
@@ -133,6 +175,36 @@ function addPreset(
       provider: "openai_compat",
       base_url: "http://127.0.0.1:8080/v1",
       model: "mlx-community/whisper-large-v3-turbo",
+      api_key: null,
+      language: null,
+      prompt: null,
+      timeout_secs: 60,
+    },
+    poopeyasr: {
+      name: "Paxa PoopeyASR (on-device)",
+      provider: "local_onnx",
+      base_url: "",
+      model: "paxa-poopeyasr-streaming",
+      api_key: null,
+      language: null,
+      prompt: null,
+      timeout_secs: 60,
+    },
+    pruksa: {
+      name: "Genius-Tree Pruksa v3.0 (on-device)",
+      provider: "local_onnx",
+      base_url: "",
+      model: "pruksa-streaming",
+      api_key: null,
+      language: null,
+      prompt: null,
+      timeout_secs: 60,
+    },
+    pathumma: {
+      name: "Pathumma ASR Streaming (on-device)",
+      provider: "local_onnx",
+      base_url: "",
+      model: "pathumma-streaming",
       api_key: null,
       language: null,
       prompt: null,
@@ -205,7 +277,7 @@ function onProviderChange(event: Event) {
   // An on-device profile names a catalog model; an API profile names whatever the server calls it.
   patchSelected({
     provider: val,
-    model: val === "local_onnx" ? (localModels.value[0]?.id ?? "openthai-asr-edge") : "",
+    model: val === "local_onnx" ? (localModels.value[0]?.id ?? "paxa-poopeyasr-streaming") : "",
   });
 }
 
@@ -219,13 +291,50 @@ function onLanguageSelect(event: Event) {
   updateSelected("language", raw === "" ? null : raw);
 }
 
+function textOrNull(event: Event): string | null {
+  const value = (event.target as HTMLInputElement).value;
+  return value.trim() === "" ? null : value;
+}
+
+/** The hotkey for a slot, and the model that would lose it. */
+function slotLabel(slot: number): string {
+  const keys = shortcutKeys(`${props.config.hotkeys.slot_modifier}+${slot}`).join(" + ");
+  const owner = props.config.models.find(
+    (m) => m.hotkey_slot === slot && m.id !== selectedProfile.value?.id,
+  );
+  return owner ? `${keys} (now ${owner.name})` : keys;
+}
+
+function serverHost(model: ModelProfile): string {
+  try {
+    return new URL(model.base_url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+function whereItRuns(model: ModelProfile): string {
+  if (model.provider === "local_onnx") return "On this computer";
+  return serverHost(model) || "No server address";
+}
+
+/** What the user still has to do before this model can work, if we can tell. */
+function missingSetup(model: ModelProfile): string | null {
+  if (model.provider === "local_onnx") {
+    const local = localModels.value.find((m) => m.id === model.model);
+    return local && !local.installed ? "Not downloaded" : null;
+  }
+  const needsKey = ["api.groq.com", "api.openai.com"].includes(serverHost(model));
+  return needsKey && !model.api_key ? "Needs an API key" : null;
+}
+
 const commonLanguages = [
-  { code: "", label: "Auto-detect (Thai / English / Mixed)" },
-  { code: "th", label: "Thai (th)" },
-  { code: "en", label: "English (en)" },
-  { code: "ja", label: "Japanese (ja)" },
-  { code: "zh", label: "Chinese (zh)" },
-  { code: "ko", label: "Korean (ko)" },
+  { code: "", label: "Detect automatically" },
+  { code: "th", label: "Thai" },
+  { code: "en", label: "English" },
+  { code: "ja", label: "Japanese" },
+  { code: "zh", label: "Chinese" },
+  { code: "ko", label: "Korean" },
 ];
 
 const languageOptions = computed(() => {
@@ -239,333 +348,247 @@ const showLanguage = computed(() => selectedLocalModel.value?.languages.length !
 </script>
 
 <template>
-  <div class="grid h-full grid-cols-12 gap-5">
-    <!-- Left Column: Profile List + Presets -->
-    <div class="col-span-5 flex flex-col gap-3">
-      <div class="flex items-center justify-between">
-        <div>
-          <h2 class="text-sm font-semibold text-slate-100">Model Profiles</h2>
-          <p class="text-xs text-slate-400">
-            Switch instantly with
-            <code class="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-cyan-300">
-              {{ config.hotkeys.slot_modifier }}+1..9
-            </code>
-          </p>
-        </div>
-      </div>
+  <div class="flex h-full">
+    <!-- Models to choose from -->
+    <section class="flex w-60 shrink-0 flex-col border-r border-line">
+      <header class="flex items-center justify-between py-5 pl-5 pr-3">
+        <h2 class="text-lg font-semibold tracking-tight">Models</h2>
 
-      <!-- Profile list -->
-      <div class="flex max-h-[340px] flex-col gap-2 overflow-y-auto pr-1">
-        <div
-          v-for="model in config.models"
-          :key="model.id"
-          role="button"
-          tabindex="0"
-          @click="selectProfile(model.id)"
-          @keydown.enter="selectProfile(model.id)"
-          class="group flex cursor-pointer items-start justify-between rounded-xl border p-3 transition-all"
-          :class="
-            selectedProfile?.id === model.id
-              ? 'border-cyan-500/60 bg-slate-900/90 shadow-sm'
-              : 'border-slate-800/80 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900/70'
-          "
-        >
-          <div class="min-w-0 flex-1 pr-2">
-            <div class="flex items-center gap-2">
-              <span
-                v-if="model.hotkey_slot !== null"
-                class="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300"
+        <div ref="addMenu" class="relative" @keydown.esc="addMenuOpen = false">
+          <button
+            type="button"
+            class="btn btn-quiet px-2.5!"
+            aria-haspopup="true"
+            :aria-expanded="addMenuOpen"
+            @click="addMenuOpen = !addMenuOpen"
+          >
+            <Plus class="h-4 w-4" />
+            Add
+          </button>
+
+          <div
+            v-if="addMenuOpen"
+            class="absolute right-0 top-full z-10 mt-1 w-52 rounded-xl border border-line bg-canvas p-1.5 shadow-lg shadow-black/10"
+          >
+            <template v-for="group in presetGroups" :key="group.title">
+              <p class="px-2.5 pb-1 pt-2 text-xs text-faint">{{ group.title }}</p>
+              <button
+                v-for="preset in group.presets"
+                :key="preset.key"
+                type="button"
+                class="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] transition hover:bg-raised"
+                @click="addPreset(preset.key)"
               >
-                #{{ model.hotkey_slot }}
-              </span>
-              <span class="truncate text-xs font-semibold text-slate-100">
-                {{ model.name }}
-              </span>
-            </div>
-
-            <div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
-              <Server v-if="model.provider === 'openai_compat'" class="h-3 w-3 shrink-0 text-cyan-400" />
-              <Cpu v-else class="h-3 w-3 shrink-0 text-amber-400" />
-              <span class="truncate font-mono">{{ model.model || "unspecified" }}</span>
-            </div>
+                {{ preset.label }}
+              </button>
+            </template>
           </div>
+        </div>
+      </header>
 
-          <div class="flex shrink-0 items-center gap-1.5">
-            <button
+      <ul class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-4">
+        <li v-for="model in config.models" :key="model.id">
+          <button
+            type="button"
+            class="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left transition"
+            :class="selectedProfile?.id === model.id ? 'bg-raised' : 'hover:bg-surface'"
+            :aria-current="selectedProfile?.id === model.id ? 'true' : undefined"
+            @click="selectProfile(model.id)"
+          >
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px]" :title="model.name">{{ model.name }}</span>
+              <span
+                class="mt-0.5 block truncate text-xs"
+                :class="missingSetup(model) ? 'text-warn' : 'text-faint'"
+              >
+                {{ missingSetup(model) ?? whereItRuns(model) }}
+              </span>
+            </span>
+            <Check
               v-if="config.active_model_id === model.id"
-              type="button"
-              class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40"
-              title="Currently active dictation model"
+              class="h-4 w-4 shrink-0 text-accent"
+              aria-label="In use"
+            />
+          </button>
+        </li>
+      </ul>
+    </section>
+
+    <!-- The selected model -->
+    <section v-if="selectedProfile" ref="editor" class="min-w-0 flex-1 overflow-y-auto">
+      <div class="flex max-w-xl flex-col gap-5 px-6 py-5">
+        <header class="flex min-h-9 items-center justify-between gap-4">
+          <h3 class="min-w-0 truncate text-[15px] font-semibold" :title="selectedProfile.name">
+            {{ selectedProfile.name }}
+          </h3>
+          <span
+            v-if="config.active_model_id === selectedProfile.id"
+            class="flex shrink-0 items-center gap-1.5 text-[13px] text-accent"
+          >
+            <Check class="h-4 w-4" />
+            In use
+          </span>
+          <button
+            v-else
+            type="button"
+            class="btn btn-primary"
+            @click="emit('activate-model', selectedProfile.id)"
+          >
+            Use this model
+          </button>
+        </header>
+
+        <LocalModelPanel v-if="selectedLocalModel" :model="selectedLocalModel" />
+
+        <template v-if="selectedProfile.provider === 'openai_compat'">
+          <label>
+            <span class="field-label">API key</span>
+            <span class="relative block">
+              <input
+                :type="showApiKey ? 'text' : 'password'"
+                placeholder="Leave empty if your server needs none"
+                autocomplete="off"
+                :value="selectedProfile.api_key ?? ''"
+                class="field pr-10!"
+                @input="updateSelected('api_key', textOrNull($event))"
+              />
+              <button
+                type="button"
+                class="absolute inset-y-0 right-1 px-2 text-faint transition hover:text-ink"
+                :aria-label="showApiKey ? 'Hide API key' : 'Show API key'"
+                :title="showApiKey ? 'Hide API key' : 'Show API key'"
+                @click="showApiKey = !showApiKey"
+              >
+                <EyeOff v-if="showApiKey" class="h-4 w-4" />
+                <Eye v-else class="h-4 w-4" />
+              </button>
+            </span>
+          </label>
+
+          <label>
+            <span class="field-label">Server address</span>
+            <input
+              type="url"
+              placeholder="https://api.groq.com/openai/v1"
+              :value="selectedProfile.base_url"
+              class="field"
+              @input="updateSelected('base_url', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
+        </template>
+
+        <div class="grid grid-cols-2 gap-4">
+          <label class="min-w-0">
+            <span class="field-label">Model</span>
+            <select
+              v-if="selectedProfile.provider === 'local_onnx'"
+              :value="selectedProfile.model"
+              class="field"
+              @change="
+                patchSelected({ model: ($event.target as HTMLSelectElement).value, language: null })
+              "
             >
-              <Check class="h-3 w-3" />
-              Active
+              <option v-for="m in localModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+            </select>
+            <input
+              v-else
+              type="text"
+              placeholder="whisper-large-v3-turbo"
+              :value="selectedProfile.model"
+              class="field"
+              @input="updateSelected('model', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label v-if="showLanguage" class="min-w-0">
+            <span class="field-label">Language</span>
+            <select :value="selectedProfile.language ?? ''" class="field" @change="onLanguageSelect">
+              <option v-for="lang in languageOptions" :key="lang.code" :value="lang.code">
+                {{ lang.label }}
+              </option>
+            </select>
+          </label>
+
+          <label class="min-w-0">
+            <span class="field-label">Name</span>
+            <input
+              type="text"
+              :value="selectedProfile.name"
+              class="field"
+              @input="updateSelected('name', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
+
+          <label class="min-w-0">
+            <span class="field-label">Hotkey</span>
+            <select :value="selectedProfile.hotkey_slot ?? ''" class="field" @change="onSlotChange">
+              <option value="">None</option>
+              <option v-for="n in 9" :key="n" :value="n">{{ slotLabel(n) }}</option>
+            </select>
+          </label>
+        </div>
+
+        <AdvancedSection>
+          <div class="mt-4 flex flex-col gap-5">
+            <label v-if="selectedProfile.provider === 'openai_compat'">
+              <span class="field-label">Vocabulary hint</span>
+              <input
+                type="text"
+                placeholder="Names and terms you often say: Tauri, Rust, TypeScript"
+                :value="selectedProfile.prompt ?? ''"
+                class="field"
+                @input="updateSelected('prompt', textOrNull($event))"
+              />
+            </label>
+
+            <div class="grid grid-cols-2 gap-4">
+              <label class="min-w-0">
+                <span class="field-label">Runs on</span>
+                <select :value="selectedProfile.provider" class="field" @change="onProviderChange">
+                  <option value="openai_compat">A server (OpenAI-compatible)</option>
+                  <option value="local_onnx">This computer</option>
+                </select>
+              </label>
+
+              <label v-if="selectedProfile.provider === 'openai_compat'" class="min-w-0">
+                <span class="field-label">Give up after</span>
+                <NumberField
+                  :value="selectedProfile.timeout_secs"
+                  :min="5"
+                  :max="300"
+                  unit="s"
+                  @change="updateSelected('timeout_secs', $event)"
+                />
+              </label>
+            </div>
+          </div>
+        </AdvancedSection>
+
+        <footer class="border-t border-line pt-4">
+          <div class="flex items-center justify-between">
+            <button type="button" class="btn" :disabled="testing" @click="runConnectionTest">
+              <Loader2 v-if="testing" class="h-4 w-4 animate-spin" />
+              {{ testing ? "Testing..." : "Test model" }}
             </button>
             <button
-              v-else
               type="button"
-              @click.stop="emit('activate-model', model.id)"
-              class="rounded-full border border-slate-700 px-2 py-0.5 text-[10px] font-medium text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-200"
+              class="btn btn-quiet hover:text-danger!"
+              :disabled="config.models.length <= 1"
+              @click="deleteProfile(selectedProfile.id)"
             >
-              Use
+              Delete
             </button>
           </div>
-        </div>
+          <p
+            v-if="testResult"
+            class="mt-3 break-words text-[13px] leading-relaxed"
+            :class="testResult.ok ? 'text-ok' : 'text-danger'"
+            role="status"
+          >
+            {{ testResult.message }}
+          </p>
+        </footer>
       </div>
-
-      <!-- Quick Add Presets -->
-      <div class="rounded-xl border border-slate-800/80 bg-slate-900/40 p-3">
-        <div class="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          <Plus class="h-3.5 w-3.5 text-cyan-400" />
-          Add Profile Preset
-        </div>
-        <div class="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            @click="addPreset('openthai')"
-            class="rounded-lg border border-amber-500/30 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200"
-          >
-            OpenThai (on-device)
-          </button>
-          <button
-            type="button"
-            @click="addPreset('visai')"
-            class="rounded-lg border border-amber-500/30 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-amber-400/60 hover:text-amber-200"
-          >
-            VISAI (on-device)
-          </button>
-          <button
-            type="button"
-            @click="addPreset('groq')"
-            class="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
-          >
-            Groq Whisper
-          </button>
-          <button
-            type="button"
-            @click="addPreset('openai')"
-            class="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
-          >
-            OpenAI Audio
-          </button>
-          <button
-            type="button"
-            @click="addPreset('local_faster')"
-            class="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
-          >
-            faster-whisper
-          </button>
-          <button
-            type="button"
-            @click="addPreset('local_mlx')"
-            class="rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200"
-          >
-            mlx / whisper-srv
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- Right Column: Profile Editor -->
-    <div
-      v-if="selectedProfile"
-      class="col-span-7 flex flex-col gap-3.5 rounded-2xl border border-slate-800/90 bg-slate-900/50 p-4"
-    >
-      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-        <div>
-          <h3 class="text-sm font-semibold text-slate-100">{{ selectedProfile.name }}</h3>
-          <p class="font-mono text-[11px] text-slate-500">ID: {{ selectedProfile.id }}</p>
-        </div>
-        <button
-          type="button"
-          :disabled="config.models.length <= 1"
-          @click="deleteProfile(selectedProfile.id)"
-          class="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Trash2 class="h-3.5 w-3.5" />
-          Delete
-        </button>
-      </div>
-
-      <div class="grid grid-cols-2 gap-3">
-        <label class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-slate-300">Display Name</span>
-          <input
-            type="text"
-            :value="selectedProfile.name"
-            @input="updateSelected('name', ($event.target as HTMLInputElement).value)"
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-          />
-        </label>
-
-        <div class="grid grid-cols-2 gap-2">
-          <label class="flex flex-col gap-1">
-            <span class="text-xs font-medium text-slate-300">Provider</span>
-            <select
-              :value="selectedProfile.provider"
-              @change="onProviderChange"
-              class="rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-            >
-              <option value="openai_compat">OpenAI-Compat</option>
-              <option value="local_onnx">On-device</option>
-            </select>
-          </label>
-
-          <label class="flex flex-col gap-1">
-            <span class="text-xs font-medium text-slate-300">Hotkey Slot</span>
-            <select
-              :value="selectedProfile.hotkey_slot ?? ''"
-              @change="onSlotChange"
-              class="rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-            >
-              <option value="">Unassigned</option>
-              <option v-for="n in 9" :key="n" :value="n">Slot #{{ n }}</option>
-            </select>
-          </label>
-        </div>
-      </div>
-
-      <label v-if="selectedProfile.provider === 'openai_compat'" class="flex flex-col gap-1">
-        <span class="text-xs font-medium text-slate-300">Base URL</span>
-        <input
-          type="url"
-          placeholder="https://api.groq.com/openai/v1 or http://127.0.0.1:8000/v1"
-          :value="selectedProfile.base_url"
-          @input="updateSelected('base_url', ($event.target as HTMLInputElement).value)"
-          class="rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-cyan-500"
-        />
-        <span class="text-[11px] text-slate-500">
-          Appends <code class="text-slate-400">/audio/transcriptions</code> automatically unless already present (or <code class="text-slate-400">/inference</code>).
-        </span>
-      </label>
-
-      <div class="grid grid-cols-2 gap-3">
-        <label class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-slate-300">
-            {{ selectedProfile.provider === "local_onnx" ? "Model" : "Model Identifier" }}
-          </span>
-          <select
-            v-if="selectedProfile.provider === 'local_onnx'"
-            :value="selectedProfile.model"
-            @change="
-              patchSelected({ model: ($event.target as HTMLSelectElement).value, language: null })
-            "
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-          >
-            <option v-for="m in localModels" :key="m.id" :value="m.id">{{ m.name }}</option>
-          </select>
-          <input
-            v-else
-            type="text"
-            placeholder="whisper-large-v3-turbo"
-            :value="selectedProfile.model"
-            @input="updateSelected('model', ($event.target as HTMLInputElement).value)"
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-cyan-500"
-          />
-        </label>
-
-        <label v-if="showLanguage" class="flex flex-col gap-1">
-          <span class="text-xs font-medium text-slate-300">Language Hint</span>
-          <select
-            :value="selectedProfile.language ?? ''"
-            @change="onLanguageSelect"
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-          >
-            <option v-for="lang in languageOptions" :key="lang.code" :value="lang.code">
-              {{ lang.label }}
-            </option>
-          </select>
-        </label>
-      </div>
-
-      <LocalModelPanel v-if="selectedLocalModel" :model="selectedLocalModel" />
-
-      <label v-if="selectedProfile.provider === 'openai_compat'" class="flex flex-col gap-1">
-        <span class="text-xs font-medium text-slate-300">
-          API Key <span class="font-normal text-slate-500">(optional for local servers)</span>
-        </span>
-        <div class="relative flex items-center">
-          <input
-            :type="showApiKey ? 'text' : 'password'"
-            placeholder="gsk_... / sk-... (leave blank for local ASR)"
-            :value="selectedProfile.api_key ?? ''"
-            @input="
-              updateSelected(
-                'api_key',
-                ($event.target as HTMLInputElement).value.trim() === ''
-                  ? null
-                  : ($event.target as HTMLInputElement).value,
-              )
-            "
-            class="w-full rounded-lg border border-slate-700/80 bg-slate-950 py-1.5 pl-3 pr-9 font-mono text-xs text-slate-100 outline-none focus:border-cyan-500"
-          />
-          <button
-            type="button"
-            @click="showApiKey = !showApiKey"
-            class="absolute right-2.5 text-slate-400 hover:text-slate-200"
-            :title="showApiKey ? 'Hide API key' : 'Show API key'"
-          >
-            <EyeOff v-if="showApiKey" class="h-4 w-4" />
-            <Eye v-else class="h-4 w-4" />
-          </button>
-        </div>
-      </label>
-
-      <div v-if="selectedProfile.provider === 'openai_compat'" class="grid grid-cols-12 gap-3">
-        <label class="col-span-9 flex flex-col gap-1">
-          <span class="text-xs font-medium text-slate-300">
-            Context Prompt <span class="font-normal text-slate-500">(optional vocabulary hint)</span>
-          </span>
-          <input
-            type="text"
-            placeholder="e.g., Technical dictation mixing Thai and English terms (Tauri, Rust, TypeScript)"
-            :value="selectedProfile.prompt ?? ''"
-            @input="
-              updateSelected(
-                'prompt',
-                ($event.target as HTMLInputElement).value.trim() === ''
-                  ? null
-                  : ($event.target as HTMLInputElement).value,
-              )
-            "
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 outline-none focus:border-cyan-500"
-          />
-        </label>
-
-        <label class="col-span-3 flex flex-col gap-1">
-          <span class="text-xs font-medium text-slate-300">Timeout (s)</span>
-          <input
-            type="number"
-            min="5"
-            max="300"
-            :value="selectedProfile.timeout_secs"
-            @input="updateSelected('timeout_secs', Math.max(5, Number(($event.target as HTMLInputElement).value) || 30))"
-            class="rounded-lg border border-slate-700/80 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-cyan-500"
-          />
-        </label>
-      </div>
-
-      <!-- Connection Test Bar -->
-      <div class="mt-auto flex items-center justify-between gap-3 border-t border-slate-800 pt-3">
-        <button
-          type="button"
-          :disabled="testing"
-          @click="runConnectionTest"
-          class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
-        >
-          <Loader2 v-if="testing" class="h-3.5 w-3.5 animate-spin" />
-          <Wifi v-else class="h-3.5 w-3.5 text-cyan-400" />
-          {{ selectedProfile.provider === "local_onnx" ? "Test Model" : "Test Endpoint" }}
-        </button>
-
-        <p
-          v-if="testResult"
-          class="truncate text-xs"
-          :class="testResult.ok ? 'text-emerald-300' : 'text-orange-300'"
-          :title="testResult.message"
-        >
-          {{ testResult.message }}
-        </p>
-      </div>
-    </div>
+    </section>
   </div>
 </template>

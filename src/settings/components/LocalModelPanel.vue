@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { Check, Download, Trash2, X } from "lucide-vue-next";
+import { Check, Download } from "lucide-vue-next";
 import {
   cancelLocalModelDownload,
   deleteLocalModel,
@@ -78,64 +78,51 @@ function megabytes(bytes: number): string {
 </script>
 
 <template>
-  <div class="flex flex-col gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-    <p class="text-xs text-slate-300">{{ model.description }}</p>
-    <p class="text-[11px] text-slate-400">
+  <div class="rounded-xl bg-surface p-4">
+    <p class="text-[13px] leading-relaxed">{{ model.description }}</p>
+    <p class="mt-1 text-xs leading-relaxed text-muted">
       Runs on this computer. No API key, and your voice is never uploaded.
     </p>
 
-    <div v-if="downloading" class="flex items-center gap-3">
-      <div
-        class="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800"
-        role="progressbar"
-        :aria-valuenow="percent"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        :aria-label="`Downloading ${model.name}`"
-      >
-        <div class="h-full bg-cyan-400 transition-all" :style="{ width: `${percent}%` }" />
-      </div>
-      <span class="w-9 text-right font-mono text-[11px] text-slate-300">{{ percent }}%</span>
-      <button
-        type="button"
-        @click="cancelLocalModelDownload(model.id)"
-        class="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
-      >
-        <X class="h-3.5 w-3.5" />
-        Cancel
+    <div class="mt-3 flex min-h-9 items-center gap-3">
+      <template v-if="downloading">
+        <div
+          class="h-1.5 flex-1 overflow-hidden rounded-full bg-raised"
+          role="progressbar"
+          :aria-valuenow="percent"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-label="`Downloading ${model.name}`"
+        >
+          <div class="h-full bg-accent transition-all" :style="{ width: `${percent}%` }" />
+        </div>
+        <span class="w-9 text-right text-xs tabular-nums text-muted">{{ percent }}%</span>
+        <button type="button" class="btn btn-quiet" @click="cancelLocalModelDownload(model.id)">
+          Cancel
+        </button>
+      </template>
+
+      <template v-else-if="model.installed">
+        <span class="flex flex-1 items-center gap-1.5 text-[13px] text-ok">
+          <Check class="h-4 w-4" />
+          Downloaded, {{ megabytes(model.total_bytes) }}
+        </span>
+        <button type="button" class="btn btn-quiet hover:text-danger!" @click="remove">
+          Remove download
+        </button>
+      </template>
+
+      <button v-else type="button" class="btn btn-primary" @click="download">
+        <Download class="h-4 w-4" />
+        Download {{ megabytes(model.total_bytes) }}
       </button>
     </div>
 
-    <div v-else-if="model.installed" class="flex items-center justify-between">
-      <span class="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">
-        <Check class="h-3.5 w-3.5" />
-        Downloaded ({{ megabytes(model.total_bytes) }})
-      </span>
-      <button
-        type="button"
-        @click="remove"
-        class="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-rose-300"
-      >
-        <Trash2 class="h-3.5 w-3.5" />
-        Remove download
-      </button>
-    </div>
+    <p v-if="error" class="mt-2 break-words text-[13px] text-danger" role="alert">{{ error }}</p>
 
-    <button
-      v-else
-      type="button"
-      @click="download"
-      class="inline-flex items-center gap-1.5 self-start rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
-    >
-      <Download class="h-3.5 w-3.5" />
-      Download ({{ megabytes(model.total_bytes) }})
-    </button>
-
-    <p v-if="error" class="text-xs text-orange-300">{{ error }}</p>
-
-    <p class="border-t border-slate-800 pt-2 text-[11px] leading-relaxed text-slate-500">
-      {{ model.credit }}. License: {{ model.license }}.<br />
-      <span class="select-all break-all font-mono text-[10px]">{{ model.homepage }}</span>
+    <p class="mt-3 text-[11px] leading-relaxed text-faint">
+      {{ model.credit }}. License: {{ model.license }}.
+      <span class="select-all break-all">{{ model.homepage }}</span>
     </p>
   </div>
 </template>

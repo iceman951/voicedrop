@@ -1,5 +1,6 @@
 //! Minimal SentencePiece *decoder*: reads the piece table out of a `.model`
-//! protobuf and turns token ids back into text. Encoding is never needed here.
+//! protobuf, or takes it as a plain list, and turns token ids back into text.
+//! Encoding is never needed here.
 
 use std::path::Path;
 
@@ -10,6 +11,9 @@ const TYPE_NORMAL: u64 = 1;
 const TYPE_UNKNOWN: u64 = 2;
 const TYPE_CONTROL: u64 = 3;
 const TYPE_BYTE: u64 = 6;
+
+/// Pieces that are not text. A plain list does not mark them.
+const CONTROL_PIECES: [&str; 5] = ["<unk>", "<s>", "</s>", "<pad>", "<blk>"];
 
 enum Piece {
     Text(String),
@@ -42,6 +46,22 @@ impl Tokenizer {
             return Err(anyhow!("no pieces found"));
         }
         Ok(Self { pieces })
+    }
+
+    /// For models that ship their pieces as a list, in id order, instead of a `.model` file.
+    pub fn from_pieces<S: Into<String>>(pieces: impl IntoIterator<Item = S>) -> Self {
+        let pieces = pieces
+            .into_iter()
+            .map(|piece| match piece.into() {
+                text if CONTROL_PIECES.contains(&text.as_str()) => Piece::Silent,
+                text => Piece::Text(text),
+            })
+            .collect();
+        Self { pieces }
+    }
+
+    pub fn piece_count(&self) -> usize {
+        self.pieces.len()
     }
 
     pub fn decode(&self, ids: &[usize]) -> String {
@@ -163,6 +183,13 @@ mod tests {
         .concat();
         let tok = Tokenizer::parse(&model).expect("parse");
         assert_eq!(tok.decode(&[6, 1, 2, 0, 3, 4, 5, 999]), "สวัสดี Rustก");
+    }
+
+    #[test]
+    fn decodes_plain_piece_lists() {
+        let tok = Tokenizer::from_pieces(["<unk>", "\u{2581}the", "\u{2581}", "ไทย", "<blk>"]);
+        assert_eq!(tok.piece_count(), 5);
+        assert_eq!(tok.decode(&[0, 1, 2, 3, 4]), "the ไทย");
     }
 
     #[test]

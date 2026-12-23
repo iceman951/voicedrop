@@ -14,7 +14,7 @@ Dictate in **Thai, English, or mixed speech** into any desktop application (IDE,
 - **Hardware-Safe 16 kHz Audio Pipeline:** Captures audio on a dedicated `cpal` thread at any native device sample rate (e.g., 44.1 kHz / 48 kHz) and channel layout, downmixes to mono, applies an anti-aliased Blackman-windowed sinc resampler to **16 kHz**, and encodes **16-bit PCM WAV** in memory with `hound`.
 - **Unified Multi-Model Engine:**
   - Async `Transcriber` trait with a single generic **OpenAI-Compatible Multipart Client** (`openai_compat.rs`) supporting **Groq Whisper**, **OpenAI**, and local OpenAI-compatible servers (`faster-whisper-server`, `whisper-server`, `mlx-whisper`, etc.).
-  - **On-device Thai models** (`transcriber/local/`): **OpenThai ASR Edge** and **VISAI OpenSpeech** run inside the app on ONNX Runtime. No server, API key or GPU.
+  - **On-device Thai models** (`transcriber/local/`): **Paxa PoopeyASR** (the default), **Genius-Tree Pruksa**, **Pathumma ASR Streaming**, **OpenThai ASR Edge** and **VISAI OpenSpeech** run inside the app on ONNX Runtime. No server, API key or GPU.
   - Persistent JSON model profiles stored under Tauri's `app_config_dir()` (`config.json`).
 - **Unicode / Thai-Safe Paste Injection:** Backs up the existing clipboard (text or image) via `arboard`, copies UTF-8 text, sleeps a configurable pre-paste delay (`50ms`), simulates layout-independent `Ctrl+V` (`VK_V = 0x56` on Windows) / `Cmd+V` (`kVK_ANSI_V = 0x09` on macOS) via `enigo` so pasting works even when a Thai keyboard layout is active, sleeps (`120ms`), and restores the previous clipboard.
 - **OS-Isolated Non-Activating HUD:** Uses `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + `SW_SHOWNOACTIVATE` on Windows (`windows-sys`) and `objc2` AppKit non-activating `NSWindow`/`NSPanel` hooks + `orderFrontRegardless` on macOS.
@@ -44,6 +44,7 @@ voicedrop/
         ├── config.rs                 # JSON profile persistence in app_config_dir()
         ├── hotkeys.rs                # Global shortcut registration & Toggle/PTT dispatch
         ├── state.rs                  # Thread-safe dictation pipeline & HUD orchestrator
+        ├── icon.rs                   # Logo drawn in code for the tray states
         ├── tray.rs                   # Dynamic Tauri v2 system tray menu & status icon
         ├── commands.rs               # Frontend IPC commands
         └── lib.rs                    # Tauri v2 app entry & close-to-tray lifecycle
@@ -117,10 +118,13 @@ bun run tauri:build
 
 ## On-Device Models
 
-Open **Settings → Models**, pick (or add) an on-device profile and press **Download**. After that the model works offline.
+Open **Settings → Models**, pick (or add) an on-device profile and press **Download**. After that the model works offline. A new installation starts with Paxa PoopeyASR selected; it has to be downloaded once before the first dictation.
 
 | Model | Download | Languages | License |
 | --- | --- | --- | --- |
+| [Paxa PoopeyASR](https://huggingface.co/paxalabs/paxa-poopeyasr-50m) (Paxa Labs), read as a stream, [int8 conversion](https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx) by PyThaiNLP | 57 MB | Thai, English, Isan | CC BY-SA 4.0 |
+| [Pruksa-Stream v3.0](https://huggingface.co/geniustree/pruksa-stream) (Genius-Tree) | 663 MB | Thai, English | CC BY-SA 4.0 |
+| [Pathumma ASR Streaming 0.6B](https://huggingface.co/nectec/Pathumma-asr-streaming-th-0.6b) (NECTEC), [8-bit conversion](https://huggingface.co/reclusive908/pathumma-asr-0.6b-web) by reclusive908 | 770 MB | Thai, English | NVIDIA Open Model License |
 | [OpenThai 2.1 ASR Edge](https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205) (iApp Technology) | 141 MB | Thai, with English terms | OpenThai Community License 1.1 |
 | [VISAI OpenSpeech](https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview) (VISAI AI), [int8 conversion](https://huggingface.co/ohmeet-com/visai-openspeech-offline-flash-onnx-int8) by OhMeet | 362 MB | Thai, English, Chinese | CC BY-SA 4.0 |
 

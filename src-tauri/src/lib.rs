@@ -2,6 +2,7 @@ pub mod audio;
 pub mod commands;
 pub mod config;
 pub mod hotkeys;
+pub mod icon;
 pub mod os;
 pub mod state;
 pub mod transcriber;
